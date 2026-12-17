@@ -22,6 +22,11 @@ async def main():
         if ready.strip() != f"ready pid={app.pid}".encode():
             raise RuntimeError("Test window unavailable")
         await bridge.start(editor_pid=app.pid, terminal=True)
+        # This one-frame check owns the fixture task. Let the native client
+        # finish it normally before the local transport closes.
+        await bridge.session.emit("task.updated", task_id=1, state="done", title="Private window test")
+        if await asyncio.wait_for(bridge.proc.wait(), 5) != 0:
+            raise RuntimeError("Native test window client failed to finish")
         print("Private test window connected. No input sent.")
     finally:
         await bridge.close()
