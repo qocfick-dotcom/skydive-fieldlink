@@ -1,0 +1,67 @@
+//! The real Windows backends. Compiled on Windows only; every decision they
+//! make lives in the OS-neutral modules next to this one, tested on any OS.
+
+pub mod ax;
+pub mod capture;
+pub mod input;
+pub mod jpeg;
+pub mod monitor;
+pub mod probe;
+
+use freefall_client_core::backend::Backends;
+use freefall_client_core::offthread::{LIMIT, OffThread};
+use freefall_client_core::privacy::TargetBinding;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+
+use crate::winlist;
+
+/// Once per process, on the thread that runs the session: per-monitor DPI
+/// awareness (every coordinate is a physical pixel) and a COM apartment.
+pub fn init() -> Result<(), String> {
+    // SAFETY: process-wide settings, called before any window or COM object.
+    unsafe {
+        // Fails when already set (by a manifest): fine either way.
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if hr.is_err() {
+            return Err(format!("COM: {}", windows::core::Error::from(hr)));
+        }
+    }
+    Ok(())
+}
+
+/// The app instance for `--private NAME`: the process of the topmost visible
+/// window whose executable is NAME.exe (a Store app's through its frame).
+/// When none matches, the error lists the windows that were considered.
+pub fn find_target(name: &str) -> Result<TargetBinding, String> {
+    let mut candidates = probe::raw_windows();
+    if let Ok(value) = std::env::var("FF_ENGINEERING_PID") {
+        let pid = value.parse::<u32>().map_err(|_| "Invalid editor PID".to_owned())?;
+        candidates.retain(|w| w.pid == pid && pid != 0);
+    }
+    winlist::find_target_in(
+        &candidates,
+        name,
+        &probe::memo_start_time(),
+        &probe::image_path,
+        &probe::title,
+    )
+}
+
+/// Capture, UI Automation, input and the process probe. `target` is the
+/// bound instance in Private mode; None for full screen.
+pub fn backends(target: Option<TargetBinding>, background: bool) -> Result<Backends, String> {
+    let capture = capture::WinCapture::new(target)?;
+    // Only this part waits for other programs, so it gets its own thread.
+    let ax = OffThread::start(LIMIT, Box::new(monitor::signals), move |permit| {
+        init()?;
+        ax::WinAx::new(background, permit)
+    })?;
+    Ok(Backends {
+        capture: Box::new(capture),
+        ax: Box::new(ax),
+        input: Box::new(input::WinInput::default()),
+        probe: Box::new(probe::WinProbe),
+    })
+}

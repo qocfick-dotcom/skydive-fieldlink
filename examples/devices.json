@@ -1,0 +1,10 @@
+{
+  "expected": {"id":"00120034","name":"cell-a-lift","ip":"192.0.2.24"},
+  "before": {"interface":"fixture-a","devices":[
+    {"mac":"02:00:00:00:00:01","id":"00120034","name":"cell-a-turn","ip":"192.0.2.23"}
+  ]},
+  "after": {"interface":"fixture-a","devices":[
+    {"mac":"02:00:00:00:00:01","id":"00120034","name":"cell-a-turn","ip":"192.0.2.23"},
+    {"mac":"02:00:00:00:00:02","id":"00120034","name":"","ip":"0.0.0.0"}
+  ]}
+}

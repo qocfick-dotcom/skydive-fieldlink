@@ -1,0 +1,4 @@
+{"timestamp":"2026-01-01T01:00:00.000Z","point":"I10.2","quality":"Good","value":0}
+{"timestamp":"2026-01-01T01:00:00.080Z","point":"I10.2","quality":"Good","value":1}
+{"timestamp":"2026-01-01T01:00:00.280Z","point":"I10.2","quality":"Good","value":0}
+{"gap":true}

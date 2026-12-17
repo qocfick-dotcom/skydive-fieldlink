@@ -1,0 +1,4 @@
+interface:
+  display_name: "PLC 现场调试"
+  short_description: "PLC 现场联调，自选 Freefall 和 SuperPLC，按授权直接执行并简报结果"
+  default_prompt: "使用 $plc-commissioning 接手现场调试，自由搭配 Freefall、SuperPLC 等工具，已授权的操作直接执行，只做必要校验，简短反馈。"

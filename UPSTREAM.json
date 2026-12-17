@@ -1,0 +1,10 @@
+{
+  "base": "8fc22dd0255aebf05d1aa777dd2920ebdcdd472a",
+  "release": "0.3.0-win1217-r2",
+  "upstream": "https://github.com/walidboulanouar/freefall",
+  "PRs": {
+    "1295": "a10bd8f48a2b6fc9679c09366f221ee24933ecdd",
+    "1782": "efada2d9525263526e9dddd36b0b063c8f8063b7"
+  },
+  "arch": "x86_64-pc-windows-msvc"
+}
