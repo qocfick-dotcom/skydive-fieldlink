@@ -2,7 +2,7 @@
   "base": "8fc22dd0255aebf05d1aa777dd2920ebdcdd472a",
   "release": "0.4.2",
   "R7": {
-    "name": "Freefall FieldLink",
+    "name": "Skydive FieldLink",
     "based_on": "0.3.0-win1221-r6",
     "local_changes": ["qq_c2c", "codex_threads", "project_workspace", "session_grant", "scoped_review", "voice_and_attachments", "image_delivery", "read_only_hmi", "tia_monitor_verification"]
   },

@@ -18,7 +18,7 @@ class Panel:
         self.paths=projects()
         if not self.paths:raise Halt('没有可用的项目目录')
         self.loading=False;self.entries=[];self.has_more=False
-        win.title('Freefall FieldLink R7  ·  项目开发模式  ·  QQ 与 Codex')
+        win.title('Skydive FieldLink R7  ·  项目开发模式  ·  QQ 与 Codex')
         win.configure(bg=PALE)
         height=min(780,win.winfo_screenheight()-100)
         win.geometry('820x'+str(max(520,height)))
@@ -29,7 +29,7 @@ class Panel:
         def label(p,t,fg=INK,size=10,bold=False,**opts):
             return tk.Label(p,text=t,bg=p['bg'],fg=fg,font=(FONT,size,'bold' if bold else 'normal'),**opts)
         header=frame(INK,padx=20,pady=15)
-        label(header,'Freefall', 'white',16,True).pack(side='left')
+        label(header,'Skydive', 'white',16,True).pack(side='left')
         label(header,'  FieldLink R7', '#68dfc3',16,True).pack(side='left')
         label(header,'    项目开发模式', '#c1e7dc',10,True).pack(side='left')
         self.badge=label(header,'●  未连接','#d4e1e7',11,True)
@@ -220,7 +220,7 @@ def main():
     ensure()
     try:lk=lock(HOME/'panel.lock')
     except Exception:
-        messagebox.showinfo('Freefall FieldLink R7','面板已打开，请切换到现有窗口。');return
+        messagebox.showinfo('Skydive FieldLink R7','面板已打开，请切换到现有窗口。');return
     try:
         w=tk.Tk()
         panel=Panel(w)
@@ -234,5 +234,5 @@ def main():
 if __name__=='__main__':
     try:main()
     except Exception as exc:
-        messagebox.showerror('Freefall FieldLink R7','启动失败 · '+code(exc))
+        messagebox.showerror('Skydive FieldLink R7','启动失败 · '+code(exc))
         if '--check' in sys.argv:raise

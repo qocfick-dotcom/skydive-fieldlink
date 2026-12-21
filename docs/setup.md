@@ -13,7 +13,7 @@
 
 R4 支持独立启动[工位诊断页](station.md)，无需先启动 MCP 或手机通话。页面使用现场通话的 Python 环境。
 
-1. 解压 [Windows 发行包](https://github.com/qocfick-dotcom/freefall-fieldlink/releases) 到可写目录，核对发布页的 SHA-256。二进制未签名，源码可审查和重建。GitHub 自动生成的 Source code 不含 EXE。从源码使用时在仓库根目录先执行 `.\scripts\build.ps1`。
+1. 解压 [Windows 发行包](https://github.com/qocfick-dotcom/skydive-fieldlink/releases) 到可写目录，核对发布页的 SHA-256。二进制未签名，源码可审查和重建。GitHub 自动生成的 Source code 不含 EXE。从源码使用时在仓库根目录先执行 `.\scripts\build.ps1`。
 2. 在该目录打开 PowerShell，执行 `.\scripts\setup.ps1`。脚本使用 uv 创建 Python 3.13 的 `.venv` 和 Python 3.14 的 `.venv-uia`。未使用工程界面时可用 `-WithoutUIA` 仅安装基础服务。脚本只打印示例配置，不会改写宿主配置。
 3. 需要窗口捕获时，使用交互终端运行下面的首次连接测试。它启动一个临时测试窗口，只请求这个进程的私有干运行会话，由上游原生客户端展示接收方。按提示决定是否同意。不会连接 PLC。拒绝后仍可使用本地离线脚本。
 

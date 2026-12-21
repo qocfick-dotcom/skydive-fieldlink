@@ -215,7 +215,7 @@ class Relay:
             await self.reply(e,'请先在电脑端授权本班。本条未执行，不会自动重发。');return
         if await self.gate.consume(e,recv):return
         if text in ('功能','帮助','使用说明'):
-            await self.reply(e,'FieldLink R7  ·  '+self.root.name+'\n\nHMI 画面\n实时查询　HMI 报警页截图\n离线预览　离线主页截图  /  离线报警页截图\n发「原图」查看本班上次采集的原始画面。\n\n对话与进度\n对话列表  /  进入对话 1  /  新对话\n进度  /  详情  /  继续显示  /  停止\n\n文件与语音\n共享文件  /  分析附件  /  发文件 相对路径\n确认测试  /  停止接收')
+            await self.reply(e,'Skydive FieldLink R7  ·  '+self.root.name+'\n\nHMI 画面\n实时查询　HMI 报警页截图\n离线预览　离线主页截图  /  离线报警页截图\n发「原图」查看本班上次采集的原始画面。\n\n对话与进度\n对话列表  /  进入对话 1  /  新对话\n进度  /  详情  /  继续显示  /  停止\n\n文件与语音\n共享文件  /  分析附件  /  发文件 相对路径\n确认测试  /  停止接收')
             return
         if text in ('详情','继续显示'):
             if text=='详情':self.offset=0

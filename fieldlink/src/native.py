@@ -154,7 +154,7 @@ class Native(AppServer):
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
             limit=32*1024*1024,creationflags=0x08000000)
         self.reader=asyncio.create_task(self.receive())
-        await self.request('initialize',dict(clientInfo=dict(name='freefall_r7',title='Freefall FieldLink R7',version='0.4.2'),capabilities={'experimentalApi':True}))
+        await self.request('initialize',dict(clientInfo=dict(name='freefall_r7',title='Skydive FieldLink R7',version='0.4.2'),capabilities={'experimentalApi':True}))
         await self.write(dict(method='initialized',params={}))
         acc=await self.request('account/read',dict(refreshToken=False))
         if (acc.get('account') or {}).get('type')!='chatgpt':raise Halt('请先在电脑端登录 Codex')

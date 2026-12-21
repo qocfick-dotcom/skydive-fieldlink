@@ -1,14 +1,14 @@
-# Freefall FieldLink · 工控现场助手
+# Skydive FieldLink · 工控现场助手
 
-[![Windows 离线回归](https://github.com/qocfick-dotcom/freefall-fieldlink/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/freefall-fieldlink/actions/workflows/offline.yml)
-[![R7](https://img.shields.io/badge/R7-0.4.2-087f72)](https://github.com/qocfick-dotcom/freefall-fieldlink/releases/tag/v0.4.2)
+[![Windows 离线回归](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml)
+[![R7](https://img.shields.io/badge/R7-0.4.2-087f72)](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v0.4.2)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **站在设备旁提问，在工程电脑上核实，把结论和证据带回手机。**
 
 一台设备停在某一步，现场人员关心的是“哪个条件还没满足”。工程师可能需要打开项目树、追踪程序块、对照传感器记录，再把结果解释给现场同事。FieldLink 把这几步接到同一个项目对话里，保留每一步的核对结果和接管入口。
 
-**[下载 R7 Windows x64 发布包](https://github.com/qocfick-dotcom/freefall-fieldlink/releases/tag/v0.4.2)**　·　[手机接入与首次测试](fieldlink/README.md)　·　[工作站安装](docs/setup.md)　·　[测试记录](docs/validation.md)　·　[安全和隐私](SECURITY.md)
+**[下载 R7 Windows x64 发布包](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v0.4.2)**　·　[手机接入与首次测试](fieldlink/README.md)　·　[工作站安装](docs/setup.md)　·　[测试记录](docs/validation.md)　·　[安全和隐私](SECURITY.md)
 
 ## 先看一个现场问题
 
@@ -69,8 +69,8 @@ flowchart LR
 
 “停止”只中止软件任务。设备是否停稳、下载是否生效、机构是否动作，都需要独立证据。遇到人工接管、明确拒绝或结果未明时，请先核对现场与记录。详见[操作边界](SECURITY.md)。
 
-下一步将让不同项目更容易接入只读报警页，让照片和语音问题能关联到可核实的工程点位，让交接班时能分清已验证、待复核和未执行的工作。欢迎提交[脱敏后的复现步骤](https://github.com/qocfick-dotcom/freefall-fieldlink/issues/new/choose)。
+下一步将让不同项目更容易接入只读报警页，让照片和语音问题能关联到可核实的工程点位，让交接班时能分清已验证、待复核和未执行的工作。欢迎提交[脱敏后的复现步骤](https://github.com/qocfick-dotcom/skydive-fieldlink/issues/new/choose)。
 
 原仓库名为 Freefall Industrial。本项目基于 [Freefall](https://github.com/walidboulanouar/freefall) 独立开发，保留上游 MIT 许可和贡献者署名。[上游与修改记录](docs/upstream.md)
 
-**English** · FieldLink connects an operator’s QQ chat to a Windows engineering workstation and a project-bound Codex conversation. It combines verified TIA Portal navigation, I/O trace analysis and optional read-only HMI screenshots. Site integrations and credentials stay local.
+**English** · Skydive FieldLink connects an operator’s QQ chat to a Windows engineering workstation and a project-bound Codex conversation. It combines verified TIA Portal navigation, I/O trace analysis and optional read-only HMI screenshots. Site integrations and credentials stay local.

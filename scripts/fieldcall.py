@@ -127,6 +127,6 @@ if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            ctypes.windll.user32.MessageBoxW(None, str(exc)[:350], "Freefall · 现场通话", 16)
+            ctypes.windll.user32.MessageBoxW(None, str(exc)[:350], "Skydive FieldLink · 现场通话", 16)
     else:
         main()

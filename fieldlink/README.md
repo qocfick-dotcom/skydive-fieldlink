@@ -1,10 +1,10 @@
-# 用手机接入工作站 · R7 0.4.2
+# Skydive FieldLink R7 0.4.2 · 手机接入
 
 电脑负责运行 Codex 和工程工具，QQ 用于本人私聊。手机上可以问问题、选项目对话、传资料和看结果。公开版保留工作站端的人工接管和逐项确认，默认使用 Codex 的 `workspace-write` 模式。手机发来的语音和附件走独立只读会话。
 
 ## 连接前
 
-1. 使用普通 Windows x64 账号，解压 [Windows 发布包](https://github.com/qocfick-dotcom/freefall-fieldlink/releases/tag/v0.4.2) 到独立目录。先按[安装指南](../docs/setup.md)完成 Freefall MCP 配置，确认 `freefall_status` 返回 `0.4.2`。源码包需先构建原生程序。
+1. 使用普通 Windows x64 账号，解压 [Windows 发布包](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v0.4.2) 到独立目录。先按[安装指南](../docs/setup.md)完成 Freefall MCP 配置，确认 `freefall_status` 返回 `0.4.2`。源码包需先构建原生程序。
 2. 安装并登录提供 `codex.exe` 和 App Server 的 Codex 客户端。把可执行文件加入 PATH 或设置 `CODEX_APP_RUNTIME_CLI_PATH`。在当前用户的 `.codex/config.toml` 中使用 `[mcp_servers.freefall]`。工程 MCP 和软件许可需单独准备。
 3. 准备支持 C2C 私聊和媒体的 QQ 机器人、AppID、AppSecret 和本人在该应用下的 C2C 用户标识。标识必须来自可信的机器人管理流程，不使用昵称或 QQ 数字账号。停掉同一机器人的其他接收器。
 4. 准备一个不含客户信息的测试项目，放在仓库外。下列命令都从发布包根目录运行。
@@ -48,7 +48,7 @@ uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements.txt
 
 ## 本机配置
 
-私有目录为 `%LOCALAPPDATA%\Freefall-FieldLink`。每个工作站独立配置，不能复制其他账号的绑定。
+为兼容已保存的 QQ 绑定和项目清单，私有目录沿用 `%LOCALAPPDATA%\Freefall-FieldLink`。每个工作站独立配置，不能复制其他账号的绑定。
 
 | 文件或目录 | 用途 |
 | --- | --- |

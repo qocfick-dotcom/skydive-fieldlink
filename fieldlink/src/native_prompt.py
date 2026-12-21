@@ -2,7 +2,7 @@
 import sys,json,tkinter as tk
 def main():
  event=json.loads(sys.stdin.buffer.readline(44000))
- root=tk.Tk();root.title('R7 完整版 · Codex 工具确认')
+ root=tk.Tk();root.title('Skydive FieldLink R7 · Codex 工具确认')
  approved=False
  def consent():
   nonlocal approved
