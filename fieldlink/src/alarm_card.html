@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:#102642}
+#card{width:1920px;font-size:54px}
+header,.metrics,.row,.foot{display:flex;align-items:center}
+header{padding:66px 78px 54px;gap:31px;background:#102947;color:#fff}
+header .tag{font:700 66px 'Segoe UI';letter-spacing:1px;background:#b0efe6;color:#103d45;padding:4px 28px 12px;border-radius:21px}
+h1{font-size:74px;letter-spacing:3px;margin:0}
+time{margin-left:auto;text-align:right;font:600 62px 'Segoe UI';font-variant-numeric:tabular-nums;line-height:1}
+time small{display:block;font-size:40px;font-weight:400;color:#c9d9e8;margin-top:12px}
+.metrics{margin:55px 72px 32px;gap:30px}
+.box{flex:1;border-radius:28px;padding:30px 42px 24px;background:#f0f5fa;color:#35516e;line-height:1.35;font-weight:600}
+.box i{font:650 125px/1.15 'Segoe UI';display:block;font-variant-numeric:tabular-nums}
+.red{background:#fff0ed;color:#be382d}.amber{background:#fff5df;color:#985404}
+.row{margin:0 79px;gap:28px;border-top:2px solid #e2e8ef;height:133px;font-size:54px}
+.row:first-child{border:0}
+.row b{font-size:48px;color:#29548c;background:#ebf2fc;padding:6px 24px 9px;border-radius:17px;flex-shrink:0}
+.row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:500}
+.foot{justify-content:space-between;padding:28px 80px 30px;margin-top:26px;font-size:43px;letter-spacing:1px;background:#e6eff8;color:#304f71;border-bottom:3px solid #ccd8e6}
+.foot strong{display:flex;align-items:center;gap:18px}
+.foot strong::before{content:"";height:34px;width:8px;background:#1565c8;border-radius:8px}
+img{display:block;width:1920px;height:1080px}
+</style></head>
+<body><main id="card">
+<header><div class="tag">HMI</div><h1>报警概览</h1><time>__TIME__<small>__DATE__</small></time></header>
+<section class="metrics"><div class="box __RED__">停机报警<i>__HARD__</i></div><div class="box __AMBER__">提示<i>__SOFT__</i></div><div class="box">停步<i>__WAIT__</i></div></section>
+<section>__ROWS__</section>
+<div class="foot"><strong>HMI 报警页</strong><span>__LABEL__</span></div>
+<img alt="HMI 报警页" src="data:image/png;base64,__IMAGE__">
+</main></body></html>

@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Freefall · 现场通话台</title><link rel="stylesheet" href="/style.css"></head><body>
+<main class="panel"><header><b><i></i> FREEFALL <span>INDUSTRIAL</span></b><small>现场通话台　／　只读</small></header><h1 id="project">正在打开工位</h1>
+<div class="bar"><button id="station" disabled>打开工位诊断</button><span id="state">未配对</span><span id="engine">引擎载入中</span></div>
+<div class="columns"><article id="pair"><small>01　/　手机入场</small><h2 id="pairTitle">用手机浏览器扫码</h2><div class="row"><button id="lan">局域网</button><button id="wide">4G / 5G</button></div><div id="nicBox" class="row"><select id="nics" aria-label="局域网网卡"></select><button id="detect">重新识别</button></div><p id="net"></p><p id="netMessage" role="status"></p><img id="qr" alt="现场通话配对二维码"><p id="how"></p><p id="remaining"></p>
+</article><article id="live" hidden><small>手机后摄 · 实时预览</small><img id="preview" alt="等待相机"><button id="shareStation" hidden>在诊断页共享相机及识别结果</button><div id="linkStats"></div><div id="media"></div></article>
+<section>
+<article id="trust" hidden><small>首次使用 iPhone　／　局域网证书</small>
+<div class="install"><img id="certCode" alt="下载本机证书的二维码"><div>
+<h2>先装证书，再扫通话码</h2>
+<p>用相机扫这个小码，在 Safari 下载证书。前往「设置 → 已下载描述文件」，核对证书指纹后安装。</p>
+<p>在「通用 → 关于本机 → 证书信任设置」为本机 Freefall 证书开启信任。</p>
+</div></div>
+<code id="cert"></code><small class="fingerLabel">SHA-256　·　仅信任与电脑一致的证书</small><code id="hash"></code>
+</article>
+<article id="codexConfig" hidden>
+<div class="bar"><small>02　/　CODEX LIVE</small><span id="cState" class="tag"></span></div>
+<h2>接续当前对话</h2>
+<p id="cNote"></p>
+<div class="counters">
+<div><b id="cOut">0s</b>返回语音</div><div><b id="cCam">0</b>视频帧</div><div><b id="cOps">0</b>工程请求</div>
+</div>
+<p id="cTools"></p>
+<p id="cHow">仅限本人扫码。点「语音通话」或「视频通话」。听见提示音后说话。通话时请保持 Safari 在前台，原对话未接听时可在该对话中说“接听手机”。</p>
+</article>
+<article id="voiceConfig" hidden>
+<div class="bar"><small>02　/　实时通话</small><span id="qState">本机问答</span></div>
+<h2>千问实时语音</h2>
+<p id="qNote">接通后可以连续交谈、打断回答，或让电脑查询当前工程。手机单独选择是否开相机。</p>
+<details id="qSetup"><summary>配置百炼与 5G 入口</summary>
+<div class="qfields">
+<label>服务地域<select id="qRegion"><option value="cn-beijing">中国内地 · 北京</option><option value="ap-southeast-1">国际 · 新加坡</option></select></label>
+<label>业务空间 ID<input id="qWorkspace" autocomplete="off" placeholder="填写用 Omni 3.8，留空用 3.5 Plus"></label>
+<label>百炼 API Key<input id="qKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="仅本次服务有效"></label>
+<p><a href="https://help.aliyun.com/zh/model-studio/get-api-key" target="_blank" rel="noopener noreferrer">获取百炼 API Key</a>　密钥保留在本机进程，供百炼鉴权。手机同意接通后，音频、开启的画面及相关工程查询结果会发给所选百炼服务，按其账户计费。</p>
+<button class="bright" id="qApply">启用实时语音并生成 5G 码</button>
+</div>
+</details>
+<p id="qMsg" role="status"></p>
+<button id="qClear" hidden>清除本次密钥</button>
+</article>
+<article><small>03　/　联调状态</small><h2 id="status">等待手机连接</h2><p id="context"></p><div class="row"><button id="rotate">换码并断开手机</button><button id="stop">结束服务</button></div><button id="endWide" hidden>关闭跨网入口</button></article><div id="history"></div>
+<article><small>04　/　建议试用</small><p>说“查复位按钮”，再问“它对应的程序呢”。对准线号点“看这里”。想先听效果，点“模拟对点”。</p><p>仅查询与播报，不向设备发出指令。关闭本页不会结束服务。</p></article></section></div></main>
+<script src="/panel.js"></script></body></html>

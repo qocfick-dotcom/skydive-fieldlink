@@ -111,7 +111,7 @@ class Bridge:
         return await self.local.call(op, **args)
 
 
-def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
+def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, instructions=None):
     bridge = bridge or Bridge()
 
     @asynccontextmanager
@@ -126,6 +126,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
     server = LocalHTTP if http else FastMCP
     m = server(
         "freefall",
+        instructions=instructions,
         host=host,
         port=port,
         stateless_http=http,

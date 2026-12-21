@@ -15,6 +15,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use pipewire as pw;
 use pw::properties::properties;
@@ -295,6 +296,7 @@ impl PipeWireFrames {
                         }
                     })
                     .process(move |stream, n| {
+                        let captured = Instant::now();
                         let Some(format) = n.format else { return };
                         let Some(mut buffer) = stream.dequeue_buffer() else {
                             return;
@@ -332,6 +334,7 @@ impl PipeWireFrames {
                             stride,
                             format,
                             data,
+                            captured,
                         };
                         publish_frame(&shared, frame, &first_frame);
                     })

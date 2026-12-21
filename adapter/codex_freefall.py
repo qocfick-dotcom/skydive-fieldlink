@@ -20,6 +20,7 @@ def receipt(ack,mode):
     if not isinstance(ack,list) or len(ack)!=1 or not isinstance(ack[0],str):
         return 'unknown'
     item=ack[0].rstrip()
+    if 'type_unverified' in item: return 'unknown'
     if ' (denied:' in item: return 'denied'
     if mode=='dry-run': return 'simulated'
     return 'acknowledged' if item.endswith(' (ok)') else 'unknown'
@@ -33,6 +34,22 @@ def guard_input(app,cmd,append):
     if el.get('value') and not append:
         raise ValueError('Nonempty field: Windows appends. No input sent. Use append=True only for explicit additions.')
 
+def typed_change(before, after, text):
+    """Compare like-for-like visible fields. Never treat a stale suffix as evidence."""
+    if before.truncated or after.truncated or not text or len(text) >= 200:
+        return False
+    def fields(table):
+        return [e for e in table.elements.values() if element_role(e) in ('field','combobox','document')]
+    def key(e):
+        return tuple(e.get(k) for k in ('role','id','title','label','x','y','w','h'))
+    left, right = fields(before), fields(after)
+    if len(left) != 1 or len(right) != 1 or key(left[0]) != key(right[0]):
+        return False
+    old, new = left[0].get('value',''), right[0].get('value','')
+    if len(new) >= 200 or len(new) != len(old) + len(text):
+        return False
+    return any(old[:i] + text + old[i:] == new for i in range(len(old)+1))
+
 def thumb(data):
     with Image.open(BytesIO(data)) as im:
         return thumbnail(im)
@@ -45,6 +62,16 @@ class WindowsBridge:
         self.private=False
         self.ticket=None
         self.after=0
+        self.plan=None
+
+    def check_plan(self):
+        if self.plan is None:
+            return
+        task,owner,lease=self.plan
+        if task is not asyncio.current_task() or owner is not self.desktop:
+            raise ValueError('Private navigation in progress or superseded.')
+        lease.check()
+
 
     async def close(self):
         self.ticket=None
@@ -62,7 +89,9 @@ class WindowsBridge:
             await asyncio.gather(warm,return_exceptions=True)
         if hasattr(self,'stop_watches'):await self.stop_watches()
         await self.close()
+        if hasattr(self,'close_workbench'):await self.close_workbench()
         await stop_worker()
+        if hasattr(self,'close_tia_worker'):await self.close_tia_worker()
 
     def status(self):
         d=self.desktop
@@ -74,12 +103,14 @@ class WindowsBridge:
                     last_app=d.app if d else None)
 
     def active(self):
+        self.check_plan()
         if not self.status()['connected']:
             raise ValueError('No active window. Use freefall_connect with a visible app. No automatic screen fallback.')
         self.desktop.check_binding()
         return self.desktop
 
-    async def connect(self,app,mode,seconds,inspect=False,editor_tabs=False,editor_pid=None,editor_panel=None,project=None,software=None):
+    async def connect(self,app,mode,seconds,inspect=False,editor_tabs=False,editor_pid=None,editor_panel=None,project=None,software=None,window=None):
+        self.check_plan()
         app=app.strip()
         if app.lower().endswith('.exe'): app=app[:-4]
         if not re.fullmatch(r'[\w][\w. ()+-]{0,124}',app) or app.endswith(('.', ' ')):
@@ -91,7 +122,7 @@ class WindowsBridge:
             async with self.lock:
                 d=self.desktop
                 s=self.status()
-                if (d and d.binding and d.panel is None and s.get('connected') and
+                if (d and (d.binding or d.window) and d.panel is None and s.get('connected') and
                         d.app.casefold()==app.casefold() and d.mode==mode and s['seconds_left']>1):
                     d.check_binding()
                     return await self.snapshot()
@@ -101,11 +132,15 @@ class WindowsBridge:
         async with self.lock:
             if inspect:
                 state=self.status()
-                if state.get('app')==app and state['mode']==mode and 1<=state['seconds_left']<=seconds and self.desktop.binding==identity and self.desktop.panel==editor_panel:
+                if state.get('app')==app and state['mode']==mode and 1<=state['seconds_left']<=seconds and self.desktop.binding==identity and self.desktop.panel==editor_panel and (
+                        self.desktop.window==window or (window is None and identity and self.desktop.window)):
                     return await self.snapshot()
+            if self.plan is not None:
+                raise ValueError('Cannot replace the bound client during a plan')
             await self.close()
             self.private=True
             self.desktop=d=Desktop(app,mode,seconds)
+            d.window=window
             d.binding=identity
             d.panel=editor_panel
             try:
@@ -151,6 +186,7 @@ class WindowsBridge:
             session=d.session
             before_act=time.monotonic()
             d.check_binding()
+            self.check_plan()
             ack=await session.call('act',lines=[line])
             after_act=time.monotonic()
             dispatch_ms=round(1000*(after_act-before_act),1)
@@ -159,18 +195,47 @@ class WindowsBridge:
             if outcome!='acknowledged':
                 return dict(mode=d.mode,app=d.app,outcome=outcome,acknowledgement=ack,
                             verified=False,next_step='Stop. Do not replay or bypass refusal.')
+            evidence={}
+            matched=None
+            if cmd.verb=='el_type':
+                # R3 native SetValue only acknowledges after exact control readback.
+                evidence=dict(verified=True,verification='uia_value')
+            elif cmd.verb=='type':
+                # Raw keyboard input can target custom controls. A posted message
+                # alone is never evidence of the field contents.
+                try:
+                    async with asyncio.timeout(1.2):
+                        seq=self.after
+                        while True:
+                            matched=await d.current(seq)
+                            seq=matched[0].seq
+                            d.check_binding()
+                            if typed_change(t,matched[1],cmd.args['text']):
+                                evidence=dict(verified=True,verification='field_delta')
+                                break
+                except (TimeoutError,ValueError,OSError):
+                    return dict(mode=d.mode,app=d.app,verified=False,outcome='unknown',
+                                acknowledgement=ack,dispatch_ms=dispatch_ms,
+                                next_step='Text delivery unverified. Inspect the field. Never replay.')
             if inspect:
                 try:
-                    state=await self.snapshot()
-                    return dict(**state,acknowledgement=ack,outcome=outcome,dispatch_ms=dispatch_ms,
+                    state=await self.snapshot(matched=matched)
+                    return dict(**state,**evidence,acknowledgement=ack,outcome=outcome,dispatch_ms=dispatch_ms,
                                 refresh_ms=round(1000*(time.monotonic()-after_act),1))
                 except Exception:
                     return dict(outcome=outcome,verified=False,acknowledgement=ack,next_step='Refresh failed. Inspect before any further action. Do not repeat.')
+            if evidence:
+                return dict(mode=d.mode,app=d.app,acknowledgement=ack,outcome=outcome,dispatch_ms=dispatch_ms,**evidence)
             return dict(mode=d.mode,app=d.app,acknowledgement=ack,outcome=outcome,verified=False,dispatch_ms=dispatch_ms,
                         next_step='Inspect the next frame to verify. Never repeat an uncertain action blindly.')
 
     async def call(self,op,**kwargs):
         if op=='stop':
+            if hasattr(self,'stop_workbench'):self.stop_workbench()
+            lease=getattr(self,'tia_lease',None)
+            if lease is not None and lease.event is not None:
+                from takeover_guard import cancel_project
+                cancel_project(lease.project)
             if hasattr(self,'stop_watches'):await self.stop_watches()
             if self.desktop or self.private:
                 await self.close()
@@ -195,7 +260,8 @@ class WindowsBridge:
                     await self.close()
 
 bridge=WindowsBridge()
-server=build(bridge)
+from takeover import ROUTING
+server=build(bridge, instructions=ROUTING)
 
 SITES={'baidu':('https://www.baidu.com/','百度'),
        'github':('https://github.com/','GitHub'),
@@ -282,7 +348,7 @@ async def freefall_connect(app:str, mode:Literal['dry-run','background']='dry-ru
 @server.tool()
 async def freefall_voice(app:str,control:str,action:Literal['press','focus','type'],
                          text:str='',role:str='',mode:Literal['dry-run','background']='dry-run',append:bool=False)->dict:
-    """Fast single voice action on a visible app by exact unique accessible name. Use background for explicitly requested real input. No coordinates. Returns native acknowledgement, not visual proof. Inspect if uncertain, never automatically repeat."""
+    """Fast single voice action on a visible app by exact unique accessible name. Use background for explicitly requested real input. No coordinates. Typing verifies the UI field only. Other actions return a native acknowledgement. Inspect if uncertain, never automatically repeat."""
     start=time.monotonic()
     if not control.strip() or (action=='type')!=bool(text) or any(ord(c)<32 for c in text):
         raise ValueError('Specify one named control and plain text only for type.')
@@ -324,7 +390,7 @@ async def freefall_status()->dict:
             try:await warm_worker()
             except Exception:bridge.warm_started=False
         bridge.warm_task=asyncio.create_task(warm())
-    return dict(bridge.status(),release='0.3.0-industrial.2',bound_pid=bridge.desktop.binding[2][1] if bridge.desktop and bridge.desktop.binding else None)
+    return dict(bridge.status(),release='0.4.2',bound_pid=bridge.desktop.binding[2][1] if bridge.desktop and bridge.desktop.binding else None)
 
 @server.tool()
 async def freefall_elements(limit:int=80)->dict:
@@ -361,6 +427,7 @@ async def freefall_wait_change(seconds:int=10,watch:Literal['controls','both']='
 async def freefall_disconnect()->dict:
     """Close the private client and release input/capture. Restores standard dry-run mode. Future freefall_observe calls then capture the whole display."""
     async with bridge.lock:
+        bridge.check_plan()
         await bridge.close()
         bridge.private=False
         return bridge.status()
@@ -381,8 +448,20 @@ if (_Path(__file__).resolve().parent/'winread.py').is_file():
 from field_support import register as register_field
 register_field(server,bridge)
 from fastops import register as register_fastops
-register_fastops(server,bridge)
+tree_step=register_fastops(server,bridge)
+from scene import register as register_scene
+from takeover import register as register_takeover
+from app_switch import register as register_apps
+register_apps(server,bridge)
+from tia_navigation import register as register_tia_navigation
+register_tia_navigation(server,bridge)
+from workbench import register as register_workbench
+register_workbench(server,bridge)
+register_scene(server,bridge)
+register_takeover(server,bridge,tree_step)
 from io_watch import register as register_watches
 register_watches(server,bridge)
+from field_bridge import register as register_field_call
+register_field_call(server)
 if __name__=='__main__':
     server.run()

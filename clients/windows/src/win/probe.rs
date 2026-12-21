@@ -99,6 +99,35 @@ unsafe extern "system" fn collect(h: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// Background text without a focus/caret can only go to a single visible
+/// Win32 edit control. Never guess among fields or redirect a password.
+pub fn text_child(top: HWND, target: TargetBinding) -> Result<Option<HWND>, String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE};
+    let mut children = Vec::<HWND>::new();
+    // SAFETY: the synchronous enumeration borrows our local vector only here.
+    let _ = unsafe { EnumChildWindows(Some(top), Some(collect), LPARAM(&mut children as *mut _ as isize)) };
+    let mut candidate = None;
+    for child in children {
+        if pid_of(child) != target.pid || !unsafe { IsWindowVisible(child) }.as_bool() { continue; }
+        let name = class_name(child).to_ascii_lowercase();
+        if !matches!(name.as_str(), "edit" | "richedit" | "richedit20w" | "richedit50w" | "richeditd2dpt" | "notepadtextbox") {
+            continue;
+        }
+        // SAFETY: read-only queries on the candidate control.
+        let style = unsafe { GetWindowLongPtrW(child, GWL_STYLE) } as u32;
+        if style == 0 || style & 0x20 != 0 {
+            return Err("type_target_uncertain: use a numbered field".into());
+        }
+        if style & 0x800 != 0 || !unsafe { IsWindowEnabled(child) }.as_bool() { continue; }
+        if candidate.is_some() || !within_editor_scope(child, target.pid) {
+            return Err("type_target_uncertain: use a numbered field".into());
+        }
+        candidate = Some(child);
+    }
+    Ok(candidate)
+}
+
 /// Every top-level window, topmost first.
 pub fn raw_windows() -> Vec<RawWindow> {
     let mut hwnds: Vec<HWND> = Vec::new();
@@ -203,6 +232,11 @@ pub fn windows() -> Vec<(isize, WindowInfo)> {
     // process again for every window it owns.
     let start_times = memo_start_time();
     let mut raw = raw_windows();
+    if let Some((root, pid)) = selected_window() {
+        // Limit both WGC composition and UIA to the selected top level and its
+        // owned menus/dialogs. Sibling workbooks or browser windows stay out.
+        raw.retain(|w| w.pid != pid || belongs_to_root(hwnd(w.hwnd), root, pid));
+    }
     if tia_project().is_some() {
         // TIA draws a transparent, layered 9-pixel resize grip over a modal
         // window's bottom right. It is not a standalone capture surface on
@@ -306,7 +340,27 @@ fn tia_project() -> Option<&'static str> {
     }).as_deref()
 }
 
+pub fn selected_window() -> Option<(HWND, u32)> {
+    if std::env::var_os("FF_WINDOW_HWND").is_none() { return None; }
+    let id = std::env::var("FF_WINDOW_HWND").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let pid = std::env::var("FF_ENGINEERING_PID").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    Some((hwnd(id), pid))
+}
+
+fn belongs_to_root(h: HWND, root: HWND, pid: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
+    if root.is_invalid() || pid == 0 || pid_of(h) != pid || pid_of(root) != pid {
+        return false;
+    }
+    // SAFETY: read-only query, no activation or focus changes.
+    h == root || unsafe { GetAncestor(h, GA_ROOTOWNER) == root }
+}
+
 pub fn editor_valid(pid: u32) -> bool {
+    if let Some((root, expected)) = selected_window()
+        && (expected != pid || !belongs_to_root(root, root, pid) || !unsafe { IsWindowVisible(root).as_bool() }) {
+        return false;
+    }
     if std::env::var_os("FF_TIA_PROJECT").is_none() {return true;}
     let Some(raw) = std::env::var("FF_TIA_HWND").ok().and_then(|s| s.parse::<isize>().ok()) else {return false};
     let h = hwnd(raw);
@@ -385,6 +439,8 @@ fn navigator(h: HWND, pid: u32) -> Option<HWND> {
 pub fn within_editor_scope(c: HWND, pid: u32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT, IsChild};
     if !editor_valid(pid) {return false;}
+    if let Some((root, _)) = selected_window()
+        && !belongs_to_root(c, root, pid) { return false; }
     if tia_project().is_none() { return true; }
     // SAFETY: read-only queries for the destination already checked by input.
     let root = unsafe { GetAncestor(c, GA_ROOT) };

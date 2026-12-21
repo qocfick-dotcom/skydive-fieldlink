@@ -115,6 +115,82 @@ fn frames_say_they_were_captured_after_the_inputs_before_them() {
 }
 
 #[test]
+fn a_pre_click_buffered_frame_is_not_reported_as_captured_after_the_click() {
+    // Public #1733: a buffered backend can hand over a frame acquired before
+    // the click when `grab` is called after it. The frame must keep its own
+    // capture time so the brain does not accept it as proof of the click.
+    use freefall_client_core::backend::{Capture, Frame};
+    use freefall_client_core::privacy::{CapturePlan, WindowInfo};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct Buffered {
+        inner: fakes::FakeCapture,
+        /// The acquisition time of the next buffered frame.
+        queued: Rc<RefCell<Option<Instant>>>,
+    }
+
+    impl Capture for Buffered {
+        fn refresh(&mut self) {
+            self.inner.refresh();
+        }
+        fn displays(&self) -> Vec<DisplayInfo> {
+            self.inner.displays()
+        }
+        fn display_bounds(&self, display: u32) -> Option<[f64; 4]> {
+            self.inner.display_bounds(display)
+        }
+        fn windows(&self) -> Vec<WindowInfo> {
+            self.inner.windows()
+        }
+        fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+            let mut frame = self.inner.grab(display, plan)?;
+            if let Some(captured) = self.queued.borrow_mut().take() {
+                frame.captured = captured;
+            }
+            Ok(frame)
+        }
+    }
+
+    let (client_end, brain_end) = mem_pair();
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "freefall/0.2"}));
+    let queued = Rc::new(RefCell::new(None));
+    let (mut backends, _h) = fakes::backends(None);
+    backends.capture = Box::new(Buffered {
+        inner: fakes::FakeCapture::new(),
+        queued: queued.clone(),
+    });
+    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+
+    // Frame A.
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+
+    // Frame B is acquired now (before the click) but is only handed over by
+    // `grab` after the click, as a buffered platform backend can do.
+    *queued.borrow_mut() = Some(Instant::now());
+    let results = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "click 640 360", "frame_seq": 1, "mode": "dry-run"}]),
+    );
+    let at = results[0]["at"].as_f64().unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    assert!(c.capture_once().unwrap());
+    let ts = brain.expect("media")["ts"].as_f64().unwrap();
+    let captured = brain.expect("media.frame.meta")["captured"].as_f64().unwrap();
+    assert!(
+        captured <= at,
+        "buffered pre-click frame must not look captured after the click: {captured} <= {at}"
+    );
+    assert!(captured <= ts, "{captured} <= {ts}");
+}
+
+#[test]
 fn commands_inherit_the_batch_frame_unless_they_name_their_own() {
     let (mut c, mut brain, h) = session(Mode::DryRun, false);
     assert!(c.capture_once().unwrap());
@@ -1133,4 +1209,79 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     );
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
+}
+
+#[test]
+fn r3_changed_field_is_not_appended_or_replayed() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    let mut field = button("Name", [600, 300, 80, 30], true);
+    field.role = "field".into();
+    field.value = Some("original".into());
+    h.tree.borrow_mut().push(field);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    h.tree.borrow_mut()[0].value = Some("user edit".into());
+    let result = command(&mut brain, &mut c, json!([{
+        "cmd_id": "c1", "line": "type #1 \"append\"", "frame_seq": 1,
+        "mode": "background", "element":{"table":table["table"],"n":1}
+    }]));
+    assert_eq!(result[0]["ok"], false);
+    assert!(result[0]["error"].as_str().unwrap().contains("stale_target"));
+    assert!(h.acted.borrow().is_empty());
+    assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn an_element_command_cannot_follow_an_ok_button_into_another_dialog() {
+    let tree = |dialog: Option<&str>, x| {
+        let ok = button("OK", [x, 300, 80, 30], true);
+        match dialog {
+            Some(title) => AxNode {
+                role: "window".into(),
+                title: Some(title.into()),
+                owner: Some(APP),
+                rect: [0, 0, 800, 480],
+                dialog: true,
+                children: vec![ok],
+                ..Default::default()
+            },
+            None => ok,
+        }
+    };
+    let open = Some("Open document?");
+    let discard = Some("Discard changes?");
+    for (before, after, x, stale) in [
+        (open, open, 600, false),
+        (open, open, 605, true),
+        (open, discard, 600, true),
+        (None, discard, 600, true),
+        (open, None, 600, true),
+    ] {
+        let (mut c, mut brain, h) = session(Mode::Background, true);
+        h.tree.borrow_mut().push(tree(before, 600));
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+        let table = brain.expect("ax.elements");
+        assert_eq!(table["elements"][0]["dialog"], json!(before));
+
+        h.tree.borrow_mut()[0] = tree(after, x);
+        let result = command(
+            &mut brain,
+            &mut c,
+            json!([{"cmd_id": "c1", "line": "press #1", "frame_seq": 1, "mode": "background",
+                    "element": {"table": table["table"], "n": 1}}]),
+        );
+        if stale {
+            assert_eq!(result[0]["error"], "stale_target", "{before:?} -> {after:?}");
+            assert!(h.acted.borrow().is_empty());
+            assert!(h.posted.borrow().is_empty());
+            assert!(!c.stopped());
+        } else {
+            assert_eq!(result[0]["observed"]["via"], "ax-press");
+            assert_eq!(h.acted.borrow().len(), 1);
+        }
+    }
 }

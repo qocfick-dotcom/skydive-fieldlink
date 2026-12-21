@@ -354,6 +354,8 @@ class WireSink(Executor):
         )
         result = ExecResult(cmd, posted_t=s.clock.now(), posted_client_t=client_t)
         observed = reply.get("observed")
+        if cmd.verb == "open" and isinstance(observed, dict) and observed.get("open") in OPEN_KINDS:
+            result.opened_kind = observed["open"]
         if cmd.verb == "open" and s.mode == "drive" and isinstance(observed, dict):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
@@ -365,6 +367,9 @@ class WireSink(Executor):
 # them, so another turn is safe. A safety denial, a failed post or anything
 # unknown still stops the task, and so does every refusal in Drive mode, where
 # the real pointer and keyboard are in play.
+# What a client's `observed.open` may say an `open` opened (docs/PROTOCOL.md).
+OPEN_KINDS = frozenset({"app", "folder", "url", "draft"})
+
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
@@ -555,7 +560,15 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            if (
+                error == "bad_command: element takes no text"
+                and cmd.verb == "el_type"
+                and s.platform == "windows"
+                and s.mode == "background"
+                and self._recoveries < MAX_RECOVERIES
+            ):
+                await self._replan_refused_insert(frame)
+            elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -575,6 +588,38 @@ class SessionBrain(Brain):
                     x, y = ("x1", "y1") if cmd.verb == "drag" else ("x", "y")
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
+
+    async def _replan_refused_insert(self, frame):
+        """Windows plan_act refused this insert before SetValue. Never replay a failed write."""
+        s = self.executor.s
+        self._recoveries += 1
+        self.feedback.append(
+            "The element took no text. Check the new screen and list for an editable field. "
+            "Do not repeat the same element command."
+        )
+        deadline = s.clock.now() + 5
+        fresh = await s.ring.wait_for(lambda f: f.seq > frame.seq, 5)
+        if fresh is None:
+            self.killswitch.trigger("no fresh frame")
+            return
+        # wait_for can return an older same-size table on timeout.
+        table = await s.elements.wait_for(
+            fresh.seq, fresh.width, fresh.height, timeout=max(0, deadline - s.clock.now())
+        )
+        # A resize can supersede the frame while we wait for its table.
+        # Accept a complete newer pair without starting a second wait.
+        latest = s.ring.newest()
+        if (
+            latest is not None
+            and latest.seq > fresh.seq
+            and (latest.width, latest.height) != (fresh.width, fresh.height)
+        ):
+            table = s.elements.for_frame(latest.width, latest.height)
+            if table is not None and not table.truncated and table.frame_seq == latest.seq:
+                return
+        elif table is not None and not table.truncated and table.frame_seq >= fresh.seq:
+            return
+        self.killswitch.trigger("no fresh element list")
 
     def refuses_long_type(self, cmd, timing, assessment) -> bool:
         """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused

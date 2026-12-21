@@ -55,7 +55,7 @@ fn owned_by(h: HWND, target: TargetBinding, start_time: StartTimeSource<'_>) -> 
 /// that is null (the app is in the background, so Windows reports no
 /// focus), the caret's window, then the thread's active window, then the
 /// topmost window. Each candidate must belong to the target.
-fn focus_window(target: TargetBinding, start_time: StartTimeSource<'_>) -> Result<HWND, String> {
+fn focus_window(target: TargetBinding, start_time: StartTimeSource<'_>, typing: bool) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
         .last()
@@ -75,7 +75,18 @@ fn focus_window(target: TargetBinding, start_time: StartTimeSource<'_>) -> Resul
         } else {
             [0; 3]
         };
-        let h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
+        let mut h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
+        if typing && candidates[..2] == [0, 0] {
+            if let Some(child) = probe::text_child(top, target)? { h = child; }
+        }
+        if typing {
+            use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE};
+            let name = probe::class_name(h).to_ascii_lowercase();
+            if (name == "edit" || name.starts_with("richedit") || name == "notepadtextbox")
+                && GetWindowLongPtrW(h, GWL_STYLE) & 0x820 != 0 {
+                return Err("type_target_uncertain: protected or read-only field".into());
+            }
+        }
         if !owned_by(h, target, start_time) {
             return Err("off_target_window".into());
         }
@@ -133,7 +144,7 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
             Msg::Key { msg, vk } => {
                 let h = match focus {
                     Some(h) => h,
-                    None => *focus.insert(focus_window(target, &start_time)?),
+                    None => *focus.insert(focus_window(target, &start_time, false)?),
                 };
                 // SAFETY: a pure mapping call.
                 let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
@@ -143,8 +154,11 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
             Msg::Char { unit } => {
                 let h = match focus {
                     Some(h) => h,
-                    None => *focus.insert(focus_window(target, &start_time)?),
+                    None => *focus.insert(focus_window(target, &start_time, true)?),
                 };
+                if !owned_by(h, target, &start_time) {
+                    return Err("off_target_window".into());
+                }
                 post(h, background::WM_CHAR, unit as usize, 1)?;
             }
             Msg::Sleep { ms } => {

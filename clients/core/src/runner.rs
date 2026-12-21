@@ -322,6 +322,59 @@ pub fn log_lines(prefix: &str, log: impl IntoIterator<Item = String>) -> Vec<Str
         .collect()
 }
 
+/// Coalesced WGC notifications plus bounded probing for UIA-only updates
+/// and popups which do not yet have a capture stream. Intervals start at
+/// completion, so a slow tree never builds up a queue of obsolete captures.
+#[derive(Default)]
+struct Feedback {
+    dirty: bool,
+    last: Duration,
+    active_until: Duration,
+    response: Option<Duration>,
+}
+
+impl Feedback {
+    fn due(&self, now: Duration) -> Duration {
+        let busy = now < self.active_until;
+        let interval = match (busy, self.dirty) {
+            (true, true) => 36,
+            (true, false) => 95,
+            (false, true) => 95,
+            (false, false) => 500,
+        };
+        let regular = self.last + Duration::from_millis(interval);
+        self.response.map_or(regular, |at| regular.min(at))
+            .max(self.last + Duration::from_millis(36))
+    }
+    fn acted(&mut self, now: Duration) {
+        self.active_until = now + Duration::from_millis(650);
+        self.response = Some(now + Duration::from_millis(38));
+    }
+    fn captured(&mut self, now: Duration) {
+        self.last = now;
+        self.dirty = false;
+        self.response = None;
+    }
+}
+
+#[test]
+fn private_feedback_coalesces_without_missing_late_menu() {
+    let ms = Duration::from_millis;
+    let mut f = Feedback::default();
+    assert_eq!(f.due(ms(1)), ms(500));
+    f.dirty = true;
+    assert_eq!(f.due(ms(3)), ms(95));
+    f.captured(ms(101));
+    f.acted(ms(130));
+    assert_eq!(f.due(ms(140)), ms(168));
+    f.captured(ms(171));
+    assert_eq!(f.due(ms(180)), ms(266));
+    f.dirty = true;
+    assert_eq!(f.due(ms(182)), ms(207));
+    f.captured(ms(209));
+    assert_eq!(f.due(ms(1000)), ms(709));
+}
+
 /// Answer the brain until the task ends. `Ok` when it is done or the user
 /// pressed Esc twice (their own stop, reported as a line); an error when the
 /// brain stopped it or `budget` ran out. Polls take the remaining budget, so a
@@ -336,6 +389,8 @@ fn wait_for_task<T: Transport>(
     const PERIOD: Duration = Duration::from_secs(1);
     let mut response: Option<Duration> = None;
     let mut regular = PERIOD;
+    let adaptive = c.adaptive();
+    let mut feedback = Feedback::default();
     let mut last_frame = Duration::ZERO;
     loop {
         let now = elapsed();
@@ -355,8 +410,14 @@ fn wait_for_task<T: Transport>(
                 .min(regular.saturating_add(REPAINT))
                 .max(last_frame.saturating_add(REPAINT))
         };
-        let timeout = remaining.min(due(response).saturating_sub(now));
-        let event = c.pump(timeout.min(Duration::from_millis(100)))?;
+        let (next, poll) = if adaptive {
+            feedback.dirty |= c.frame_arrived();
+            (feedback.due(now), 12)
+        } else {
+            (due(response), 100)
+        };
+        let timeout = remaining.min(next.saturating_sub(now));
+        let event = c.pump(timeout.min(Duration::from_millis(poll)))?;
         if c.stopped() {
             return Ok(()); // Esc twice while a batch ran
         }
@@ -378,6 +439,21 @@ fn wait_for_task<T: Transport>(
             break;
         }
         let actions = c.take_background_actions();
+        if adaptive {
+            feedback.dirty |= c.frame_arrived();
+            if actions != 0 {
+                feedback.acted(now);
+            }
+            if now >= feedback.due(now) {
+                c.poll_user()?;
+                if c.stopped() {
+                    return Ok(());
+                }
+                c.capture_once()?;
+                feedback.captured(elapsed());
+            }
+            continue;
+        }
         if actions != 0 {
             // In a burst the first visible change can belong to the preceding
             // command. Give the last one a second frame interval to show up.

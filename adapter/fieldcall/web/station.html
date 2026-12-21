@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工位诊断 · Freefall FieldLink</title>
+<link rel="stylesheet" href="/station.css">
+<link rel="icon" href="data:,">
+<script src="/station.js" defer></script>
+</head>
+<body>
+<header><div class="shell top">
+  <strong class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 5h28l-5 6H7zm6 9h16l-5 6h-6zm6 9h5l-2.5 5z"/></svg>FREEFALL <span>INDUSTRIAL</span></strong>
+  <span class="read">只读诊断</span>
+  <span class="right" id="call">手机未接入</span><span id="clock" class="mono">--:--:--</span>
+</div></header>
+<main class="shell">
+  <div class="intro"><div>
+    <div class="row title"><h1 id="heading">工位诊断</h1><span class="badge" id="source">等待数据</span></div>
+    <p id="project">正在核对本机会话</p>
+  </div><div class="age"><span id="stamp">暂无采样</span><p id="window">未核对工程窗口</p></div></div>
+  <div id="notice" role="status" hidden></div>
+  <div id="workspace" hidden>
+    <section class="overview">
+      <article><small>有效读数 / 工程点数</small><div id="valid" class="stat">—</div><p id="quality"></p></article>
+      <article><small>最近 60 秒变化</small><div class="stat" id="count">—</div><p id="last"></p></article>
+      <article><small>当前步序</small><div id="step" class="stat"></div><p id="reason"></p></article>
+      <article id="fault"><small>当前报警</small><div class="stat" id="alarmCount"></div><p id="firstAlarm"></p></article>
+    </section>
+    <div class="layout">
+      <div class="left">
+        <section class="box">
+          <div class="row cap"><h2>信号追踪</h2><span id="selected" class="tag"></span><span class="right mono" id="bit"></span></div>
+          <div class="trace"><svg id="wave" viewBox="0 0 720 138" role="img" aria-label="跳变时刻与前一电平持续时间"></svg><p id="emptyTrace" hidden></p></div>
+          <div id="traceDetails"></div>
+        </section>
+        <section class="box">
+          <div class="row cap"><h2>IO 点表</h2><span id="total"></span><input type="search" id="search" placeholder="地址、名称或符号" aria-label="查找点位"></div>
+          <nav aria-label="点位筛选" id="filters"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="I">输入</button><button data-mode="Q">输出</button><button data-mode="changed">有变化</button><button data-mode="missing">无读数</button></nav>
+          <div class="scroll"><table><thead><tr><th>地址</th><th>点位名称</th><th>符号</th><th>读数</th></tr></thead><tbody id="points"></tbody></table></div>
+          <div class="pagination row"><span id="range"></span><button id="prev" class="right">上一页</button><button id="next">下一页</button></div>
+        </section>
+      </div>
+      <aside>
+        <section class="box"><div class="row cap"><h2>变化记录</h2><span class="right">最新在前 · 最多 80 条</span></div><div id="events"></div></section>
+        <section class="box" id="summary"><div class="row cap"><h2>报警与步序</h2></div><div id="alarms"></div><div id="steps"></div></section>
+        <section class="box" id="report"><div class="row cap"><h2>工程诊断</h2><span class="right" id="diagTime"></span></div><div id="diag"></div></section>
+        <section class="box" id="photoBox" hidden><div class="row cap"><h2>现场画面</h2><span id="photoStatus" class="right"></span></div><img id="photo" alt="手机相机预览" hidden><p id="vision"></p></section>
+      </aside>
+    </div>
+    <footer>Freefall FieldLink R6　·　只读视图　·　电平按原始值显示。工程引用来自本地导出，不能证明实机下载状态或机械到位。</footer>
+  </div>
+</main>
+</body></html>

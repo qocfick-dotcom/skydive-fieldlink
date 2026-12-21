@@ -245,10 +245,15 @@ def register(server):
     async def winapp_focus_editor(software:Literal['tia','ino','ebpro'],project_path:str,pid:int,fit:bool=False)->dict:
         """Bring the verified open editor to foreground only for an authorized view action. Use fit=True to maximize only when controls extend beyond the working area. No input to controls. If unverified read status, do not retry."""
         async with guard:
+            if 'lite_prepare' in globals():
+                if software!='tia' or fit:raise ValueError('FieldLink authorizes TIA focus only')
+                tick=await lite_prepare(project_path,pid,None)
+                if win32api.GetLastInputInfo()!=tick:raise ValueError('user input')
             current=verify(software,project_path,pid,allow_iconic=True)
             h=current[0]
             attempted=gui.GetForegroundWindow()!=h
             error=None
+            if 'lite_prepare' in globals() and win32api.GetLastInputInfo()!=tick:raise ValueError('user input')
             if attempted:
                 try:await cli(['ui','focus','-w',str(h)])
                 except Exception as e:error=str(e)[:160]
@@ -256,6 +261,8 @@ def register(server):
             while gui.GetForegroundWindow()!=h and time.monotonic()<end and not error:
                 await asyncio.sleep(.03)
             ok=gui.GetForegroundWindow()==h and _identity(software,Path(project_path),pid)==current
+            if 'lite_prepare' in globals() and win32api.GetLastInputInfo()!=tick:
+                ok=False;error='user input'
             resized=False
             if fit and ok and gui.GetWindowPlacement(h)[1]!=3:
                 l,t,r,b=gui.GetWindowRect(h)

@@ -1,0 +1,33 @@
+// Exercise the WebCodecs-free mobile path with no microphone or network.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const code = fs.readFileSync(path.join(__dirname, '../adapter/fieldcall/web/voice.js'), 'utf8');
+const Voice = vm.runInNewContext(code + '\nMobileVoice', {window:{}, Blob});
+const packets = [];
+const voice = new Voice(data => packets.push(data));
+const samples = hz => Int16Array.from({length:320}, (_,i)=>Math.round(5000*Math.sin(2*Math.PI*i*hz/16000)));
+function feed(hz,n) { for(let i=0;i<n;i++) voice.feed(samples(hz)); }
+feed(70,90);
+feed(650,1);
+feed(0,25);
+assert.equal(packets.length,0);
+assert.ok(voice.preSamples<=4800);
+voice.reset();
+feed(650,2);
+assert.equal(packets.length,0);
+voice.reset();
+feed(650,1);
+feed(0,5);
+assert.equal(packets.length,0);
+feed(650,13);
+feed(0,43);
+assert.equal(voice.tail,0);
+assert.ok(packets.length>=8);
+assert.ok(packets.every(p=>p.size<=12001));
+const n=packets.length;
+voice.close();
+feed(650,40);
+assert.equal(packets.length,n);
+console.log('PASS mobile fallback: low rumble, impact, pre-roll, mute, speech tail, hangup');

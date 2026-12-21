@@ -227,3 +227,5 @@ def register(server,bridge):
         result=await freefall_step(app,d['snapshot'],line,label if action=='select' else '',
                                    condition='tree_focus' if action=='select' else 'menu_open',timeout_ms=timeout_ms)
         return dict(result,requested_label=label,total_ms=round((time.monotonic()-started)*1000))
+
+    return freefall_tia_tree

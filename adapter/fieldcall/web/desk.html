@@ -1,0 +1,25 @@
+<section id="desk" aria-label="Skydive 协作">
+  <div class="operations">
+    <div class="row"><span class="series">R6</span><h2>博途导航</h2><span class="right mono" id="ttl"></span></div>
+    <p id="purpose">点「交给 Freefall」后，20 秒内切到目标博途并停止输入。待核对完成后再返回。</p>
+    <div id="routeMenu" role="group" aria-label="已授权路线"></div>
+    <div id="road" aria-label="路线预览"></div>
+    <div class="row tools">
+      <button id="execute" disabled>交给 Freefall</button>
+      <button id="observe" disabled>只读计时</button>
+      <button id="cancel" class="right" disabled>停止导航</button>
+    </div>
+  </div>
+  <div class="receipt">
+    <div class="row"><h2 id="outcome" role="status">正在核对工作台</h2><span id="duration" class="right mono"></span></div>
+    <p id="hint">只读计时用于观察外部操作，无法识别操作者身份。</p>
+    <ol id="evidence"></ol>
+    <div id="history"></div>
+  </div>
+</section>
+<section class="box" id="assist">
+  <div class="row tools"><h2>Codex 点位分析</h2><span id="pick"></span>
+    <button id="ask" class="right" disabled>提交只读分析</button>
+  </div>
+  <p id="reply" role="status">从下方点表选择信号。只提交地址和符号，等待工程助手在当前会话取件。</p>
+</section>

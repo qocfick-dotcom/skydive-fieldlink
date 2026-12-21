@@ -40,6 +40,7 @@ class Watch:
         self.watch_id=self.input_seq=None
         self.task=None
         self.recorded=False
+        self.last_edge={}
 
     def emit(self,kind,**fields):
         self.seq+=1
@@ -47,8 +48,10 @@ class Watch:
 
     def gap(self,reason,k=None):
         if k:
+            self.last_edge.pop(k,None)
             self.last.pop(k,None);self.starts.pop(k,None);self.updated.pop(k,None)
         else:
+            self.last_edge.clear()
             self.last.clear();self.starts.clear();self.updated.clear()
         self.emit('gap',reason=reason,point=k)
         self.status='gap'
@@ -66,6 +69,9 @@ class Watch:
         if prev is None:self.emit('baseline',point=k,name=self.keys[k],at_ms=t,value=int(x))
         elif x!=prev[1]:
             event=dict(point=k,name=self.keys[k],at_ms=t,old=prev[1],value=int(x))
+            if k in self.last_edge and t>self.last_edge[k]:
+                event['held_ms']=t-self.last_edge[k]
+            self.last_edge[k]=t
             if k in self.active:
                 if x==self.active[k]:self.starts[k]=t
                 elif k in self.starts:event['pulse_ms']=t-self.starts.pop(k)

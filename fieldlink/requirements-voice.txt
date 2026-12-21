@@ -1,0 +1,5 @@
+# Optional local speech recognition. Supply your own model directory.
+silk-python==0.2.9
+faster-whisper==1.2.1
+av==19.1.0
+numpy==2.5.5

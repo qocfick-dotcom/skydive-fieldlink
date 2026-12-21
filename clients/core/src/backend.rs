@@ -14,14 +14,22 @@ pub struct Frame {
     /// The process the pixels came from: Some(binding) for a Private-mode
     /// frame built only from that process's windows, None for full screen.
     pub owner: Option<TargetBinding>,
+    /// Monotonic acquisition time. Reusing pixels must not advance it.
+    pub captured: std::time::Instant,
 }
 
 pub trait Capture {
+    /// Private Windows sessions with a local consumer can use the frame pool
+    /// notification as a scheduling hint. It is never evidence of a change.
+    fn adaptive(&self) -> bool { false }
+    fn take_dirty(&self) -> bool { false }
     /// Re-read the display layout before bounds are used for a frame
     /// (#748). Default: no-op for backends that already read live
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
+    /// Identify the layout used for the image. Static backends need no extra check.
+    fn layout_key(&self) -> Vec<(isize, [i32; 4])> { Vec::new() }
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
@@ -45,6 +53,8 @@ pub trait Accessibility {
     /// presses Esc twice or, with `takeover`, uses the mouse or keyboard. The
     /// session says this before a round of calls. See [`crate::offthread`].
     fn watch(&mut self, _takeover: bool) {}
+    /// Missing controls on a partial read are not proof of absence.
+    fn partial_tree(&self) -> bool { false }
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.

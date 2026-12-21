@@ -37,6 +37,26 @@ fn enabled() -> bool {
     true
 }
 
+/// The UIA target for a synthetic dialog, menu or list is this process itself.
+/// Give each fixture its own PID and COM lifetime. Otherwise the target can
+/// include another test's windows and retain providers for a destroyed HWND.
+fn isolated_window_test(name: &str) -> bool {
+    const CHILD: &str = "FREEFALL_WINDOW_FIXTURE";
+    if !enabled() {
+        return false;
+    }
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return true;
+    }
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, name)
+        .status()
+        .expect("launch scoped Win32 fixture");
+    assert!(status.success(), "{name} failed with {status}");
+    false
+}
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
@@ -322,14 +342,15 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
         CreateWindowExW, MB_YESNO, MessageBoxW, WINDOW_EX_STYLE, WS_BORDER, WS_CHILD, WS_POPUP, WS_VISIBLE,
     };
     use windows::core::w;
-    if !enabled() {
+    if !isolated_window_test("an_open_modal_dialog_is_listed_first_and_marked") {
         return;
     }
     win::init().unwrap();
     // A window of this process with a "Yes" button, and a modal message box
     // it owns over it, whose own button is "Yes" too: on a UI thread of
     // their own, which MessageBoxW keeps pumping while the box is open.
-    std::thread::spawn(|| {
+    let (owner_tx, owner_rx) = channel();
+    let modal = std::thread::spawn(move || {
         // SAFETY: plain Win32 windows of this thread; MessageBoxW runs their message loop.
         unsafe {
             let window = CreateWindowExW(
@@ -362,6 +383,7 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
                 None,
             )
             .expect("button");
+            owner_tx.send(window.0 as isize).unwrap();
             MessageBoxW(Some(window), w!("Save changes?"), w!("Freefall modal e2e"), MB_YESNO);
         }
     });
@@ -376,6 +398,9 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
         binding: target,
         name: "e2e_windows".into(),
     };
+    // Windows localizes MessageBoxW. IDYES is 6 regardless of display language.
+    let affirmative = |e: &AxElement| e.role == "button" &&
+        (e.id.as_deref() == Some("6") || matches!(e.title.as_deref(), Some("Yes" | "是(Y)" | "是")));
     // Read as the client does each frame, until the box is up.
     let deadline = Instant::now() + Duration::from_secs(15);
     let (table, roots) = loop {
@@ -384,7 +409,8 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
             let frame = [plan.region[2].round() as u32, plan.region[3].round() as u32];
             let tree = b.ax.tree(target, plan.region, frame).unwrap();
             let (table, _) = privacy::element_table(&tree, target, frame);
-            let both = table.iter().filter(|e| e.title.as_deref() == Some("Yes")).count() >= 2;
+            let both = table.iter().any(|e| e.layer.as_deref() == Some("dialog") && affirmative(e))
+                && table.iter().any(|e| e.layer.is_none() && e.title.as_deref() == Some("Yes"));
             if both || Instant::now() > deadline {
                 break (table, tree.len());
             }
@@ -399,6 +425,17 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
     // Evidence for the log: how many top-level windows UI Automation gave,
     // and what each row says (is the covered button reported enabled?).
     eprintln!("modal e2e: {roots} top-level windows read; table {rows:?}");
+    // Only dismiss our own synthetic dialog so later tests see a clean desktop.
+    let owner = win::probe::hwnd(owner_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetLastActivePopup, PostMessageW, WM_COMMAND};
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        let popup = GetLastActivePopup(owner);
+        assert_ne!(popup, owner);
+        assert_eq!(win::probe::pid_of(popup), pid);
+        PostMessageW(Some(popup), WM_COMMAND, WPARAM(7), LPARAM(0)).unwrap();
+    }
+    modal.join().unwrap();
     let first_plain = table.iter().position(|e| e.layer.is_none()).unwrap_or(table.len());
     assert!(first_plain > 0, "nothing marked as in the open dialog: {rows:?}");
     assert!(
@@ -409,7 +446,7 @@ fn an_open_modal_dialog_is_listed_first_and_marked() {
     );
     let yes = |e: &&AxElement| e.role == "button" && e.title.as_deref() == Some("Yes");
     assert!(
-        table[..first_plain].iter().any(|e| yes(&e)),
+        table[..first_plain].iter().any(affirmative),
         "the box's own Yes: {rows:?}"
     );
     assert!(
@@ -425,7 +462,7 @@ fn an_open_popup_menu_is_listed_first_and_marked() {
         TPM_RETURNCMD, TrackPopupMenu, WINDOW_EX_STYLE, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use windows::core::w;
-    if !enabled() {
+    if !isolated_window_test("an_open_popup_menu_is_listed_first_and_marked") {
         return;
     }
     win::init().unwrap();
@@ -433,7 +470,8 @@ fn an_open_popup_menu_is_listed_first_and_marked() {
     // "Edit" menu closed), and a context menu with "Copy" and "Paste" open
     // over it: on a UI thread of their own, which TrackPopupMenu keeps
     // pumping while the menu is open.
-    std::thread::spawn(|| {
+    let (menu_tx, menu_rx) = channel();
+    let menu_thread = std::thread::spawn(move || {
         // SAFETY: plain Win32 windows and menus of this thread; TrackPopupMenu runs their message loop.
         unsafe {
             let window = CreateWindowExW(
@@ -475,7 +513,9 @@ fn an_open_popup_menu_is_listed_first_and_marked() {
             AppendMenuW(context, MF_STRING, 2, w!("Copy")).expect("context item");
             AppendMenuW(context, MF_STRING, 3, w!("Paste")).expect("context item");
             let _ = SetForegroundWindow(window);
+            menu_tx.send(window.0 as isize).unwrap();
             let _ = TrackPopupMenu(context, TPM_RETURNCMD, 400, 300, None, window, None);
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyMenu(context);
         }
     });
     let pid = std::process::id();
@@ -510,6 +550,20 @@ fn an_open_popup_menu_is_listed_first_and_marked() {
         .map(|e| (e.role.as_str(), e.title.as_deref(), e.layer.as_deref()))
         .collect();
     eprintln!("menu e2e: {roots} top-level windows read; table {rows:?}");
+    // Release this fixture's modal menu loop before reading another window in this process.
+    let owner = win::probe::hwnd(menu_rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    if !menu_thread.is_finished() && win::probe::pid_of(owner) == pid {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CANCELMODE};
+        // SAFETY: handle from the test UI thread above. No input sent to the desktop.
+        unsafe { PostMessageW(Some(owner), WM_CANCELMODE, WPARAM(0), LPARAM(0)).unwrap() };
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !menu_thread.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(menu_thread.is_finished(), "test menu did not close");
+    menu_thread.join().unwrap();
     let first_plain = table.iter().position(|e| e.layer.is_none()).unwrap_or(table.len());
     let open = &rows[..first_plain];
     assert!(
@@ -679,6 +733,8 @@ fn escape_twice_ends_the_wait_for_an_app_that_hangs() {
     let late = stopped.saturating_duration_since(user.join().unwrap());
     eprintln!("stopped {late:?} after Esc twice");
     assert!(late < Duration::from_secs(1), "{late:?}");
+}
+
 #[test]
 fn rows_scrolled_out_of_view_are_not_read() {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -687,7 +743,7 @@ fn rows_scrolled_out_of_view_are_not_read() {
         SendMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WS_BORDER, WS_CHILD, WS_POPUP, WS_VISIBLE, WS_VSCROLL,
     };
     use windows::core::{HSTRING, PCWSTR, w};
-    if !enabled() {
+    if !isolated_window_test("rows_scrolled_out_of_view_are_not_read") {
         return;
     }
     win::init().unwrap();

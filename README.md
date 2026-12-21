@@ -1,73 +1,76 @@
-# Freefall Industrial · 工控现场调试特化版
+# Freefall FieldLink · 工控现场助手
 
-[![Windows 离线回归](https://github.com/qocfick-dotcom/freefall-industrial/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/freefall-industrial/actions/workflows/offline.yml)
-[![Release](https://img.shields.io/github/v/release/qocfick-dotcom/freefall-industrial?include_prereleases&label=Windows)](https://github.com/qocfick-dotcom/freefall-industrial/releases)
+[![Windows 离线回归](https://github.com/qocfick-dotcom/freefall-fieldlink/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/freefall-fieldlink/actions/workflows/offline.yml)
+[![R7](https://img.shields.io/badge/R7-0.4.2-087f72)](https://github.com/qocfick-dotcom/freefall-fieldlink/releases/tag/v0.4.2)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**让电工、钳工用现场语言描述现象，让电脑负责查工程、找信号、对图纸。**
+**站在设备旁提问，在工程电脑上核实，把结论和证据带回手机。**
 
-这是基于 [Freefall](https://github.com/walidboulanouar/freefall) 的 Windows 工控调试特化开发版，面向 PLC、触摸屏和自动化设备的现场联调。当前持续测试、更新，优先解决博途多工程定位、窗口焦点、连续操作和语音对点。
+一台设备停在某一步，现场人员关心的是“哪个条件还没满足”。工程师可能需要打开项目树、追踪程序块、对照传感器记录，再把结果解释给现场同事。FieldLink 把这几步接到同一个项目对话里，保留每一步的核对结果和接管入口。
 
-**长期目标**是让电工、钳工站在设备旁，通过语音和视频通话完成设备诊断、调试和经授权的修改，逐步减少他们在不同专业软件间切换、查找变量和记忆菜单的负担。工程软件仍在工作站上处理组态、编译与传输。
+**[下载 R7 Windows x64 发布包](https://github.com/qocfick-dotcom/freefall-fieldlink/releases/tag/v0.4.2)**　·　[手机接入与首次测试](fieldlink/README.md)　·　[工作站安装](docs/setup.md)　·　[测试记录](docs/validation.md)　·　[安全和隐私](SECURITY.md)
 
-[下载开发版](https://github.com/qocfick-dotcom/freefall-industrial/releases) · [安装与接入](docs/setup.md) · [调试技能](skills/plc-commissioning/SKILL.md) · [现场经验](docs/field-notes.md) · [测试记录与路线图](docs/validation.md)
+## 先看一个现场问题
 
-## 现场可以怎么说
+> “刚刚光电亮了一下，程序收到信号了吗？”
 
-> **电工**　我刚按了一下停止，程序收到没有？<br>
-> **助手**　停止输入有完整的按下和松开，持续 200 毫秒。还没看到机构停止反馈。
-
-> **钳工**　阀岛地址已经对了，最后一槽为什么还红？<br>
-> **助手**　先核对实物输出容量和组态槽位。我查这一段 Q 地址有哪些气缸在用，先不动阀。
-
-> **调试员**　两个工程都开着，帮我选中这台 PLC，展开右键菜单。<br>
-> **助手**　已定位目标工程，PLC 行已选中，菜单已打开。还没有选中菜单项。
-
-以上是交互示例。第一段可用仓库里的模拟事件重放。实际结论取决于当前接入的数据源和时间戳。
-
-## 目前能做什么
-
-| 能力 | 实现 |
-|---|---|
-| 博途焦点 | 工程路径、进程和窗口共同定位。分别识别前台窗口、项目树当前行、菜单是否打开和具体条目焦点。 |
-| 连续操作 | 同一窗口复用会话。一次操作等待指定结果，拿到新快照再继续。已经选中就跳过，超时先看实际结果。 |
-| 跨项目复用 | 批量查询项目树可见控件。换项目重新绑定，不把上个工位的地址、设备或权限带过去。 |
-| IO 对点 | 后台记录已有数据源的变化、持续时间、坏质量和记录缺口。支持 JSONL、兼容的本机 HMI 以及导出的 SuperPLC 监视事件。 |
-| 对接工程软件 | Freefall 处理工程界面，SuperPLC 等独立 MCP 处理厂商工程数据、在线诊断和授权变更。按任务选最短路径。 |
-| 现场经验 | 自带跨项目 Skill、同型号设备差集工具、输入变化分析工具和可替换的离线案例。 |
-
-本版包含 **35 个 MCP 工具**。语音入口由宿主提供。视频通话、用现场画面辅助定位实物和完整的远程修改闭环属于后续计划。本仓库没有捆绑博途、厂商授权、远程通话服务或可直接部署的现场工程。
-
-## 两分钟离线体验
-
-只需要 Python 3.11 或更高版本，无需 PLC、博途、网络扫描或管理员权限。在仓库根目录运行以下命令。
+用随仓库提供的虚构记录就能试。需要 Python 3.11 或以上版本，离线运行，无需连接控制器。
 
 ```powershell
 python -X utf8 skills/plc-commissioning/scripts/io_edges.py examples/events.jsonl --point I10.2 --active 1
-python -X utf8 skills/plc-commissioning/scripts/pn_delta.py examples/devices.json
 ```
 
-第一条处理一次 200 毫秒的输入脉冲和一个采样缺口。第二条在两份虚构的设备清单里找出唯一新增的同型号设备，只输出候选。完整 MCP 安装见[Windows 安装指南](docs/setup.md)。
+样例中有一次 **200 毫秒**的有效脉冲，另有一段采样缺口。看到脉冲能说明记录中出现过该信号。要判断顺控有没有接受它，还需核对当时的步序、联锁和扫描时序。缺口内的状态保持未知。
 
-## 怎么配合
+## R7 可以帮谁做什么
+
+| 使用者 | 可以这样问 | 能拿到什么 | 必要条件 |
+| --- | --- | --- | --- |
+| 电工、装配与调试人员 | 哪个到位信号变化了，保持了多久？ | 边沿、持续时间、坏质量和记录缺口 | 已有采样记录或只读数据源 |
+| PLC 工程师 | 打开指定功能块，找到这个变量的写入位置 | 项目树路径、活动块、交叉引用和落点核对 | 支持的 Windows 工程软件与已核实的工程 |
+| 值班工程师 | 发一张报警页截图，再说一下主要报警 | 截图、采集时间和分类摘要。断线时说明原因 | [适配过的本机 HMI](fieldlink/README.md#hmi-接入条件) |
+| 维护人员 | 根据我发的照片和交班单整理待查项 | 图片分析、文档摘要和需要继续核实的问题 | 已绑定的 QQ 私聊、获准处理的资料 |
+| 自动化开发者 | 接着昨天的对话改解析脚本，跑完测试回结果 | 电脑面板显示进度，QQ 收摘要、详情和指定文件 | 本机 Codex、选定工作区和本班授权 |
+
+## 哪些能力可以一起用
+
+- **手机对话**　R7 将绑定用户的 QQ 私聊接入本机 Codex 原生对话。可以新建、选择已有对话、查进度和停止任务。桌面仍持有写入锁时，核对已完成的轮次后再创建手机分支。
+- **图片与资料**　文字、语音条、照片、UTF-8 文本和简单 Office 文档各有处理路径。截图优先采用最终答复里唯一、有效且属于本次任务的图片。文字回执和图片回执分开记录。
+- **工程电脑**　集成 R6 的 43 个 MCP 工具，支持[窗口导航与人工接管](docs/takeover.md)、[工位诊断](docs/station.md)和 [Skydive 只读协作](docs/skydive.md)。R7 在桥接层另提供博途状态检查。程序监视要核实在线状态及开关回读，单纯打开块不会报告监视成功。
+- **现场通话**　[FieldCall](docs/fieldcall.md) 是独立可选组件，支持手机浏览器双向语音、相机预览、工位查询和[对接 Codex](docs/fieldcall-codex.md)。QQ 语音条与实时通话分别配置。
+- **工程数据与变更**　通过另行安装并授权的工程 MCP 获取工程信息、在线状态和诊断。已支持的专项请求使用一次性确认，厂商工具的预演、审批与结果回读仍然有效。
 
 ```mermaid
 flowchart LR
-    A["现场人员 · 语音 / 文字"] --> B["MCP 宿主 + 现场调试 Skill"]
-    B --> C["Freefall Industrial"]
-    B --> D["独立工程 MCP"]
-    C --> E["工程窗口 · 项目树 · 焦点"]
-    C --> F["已有 IO 记录或本机 HMI"]
-    D --> G["工程数据 · 诊断 · 授权变更"]
-    H["视频通话 · 规划中"] -.-> B
+    Phone["绑定 QQ 私聊"] --> Desk["FieldLink 工作站面板"]
+    Desk --> Chat["所选项目的 Codex 对话"]
+    Chat --> Nav["Freefall · 窗口与导航"]
+    Chat --> Tools["工程 MCP · 工程数据与诊断"]
+    Desk --> View["可选 · 本机只读 HMI"]
+    Nav --> Check["回读与核验"]
+    Tools --> Check
+    View --> Check
+    Check --> Reply["结论、图片、未完成项"]
+    Reply --> Phone
 ```
 
-调试时优先复用有效连接和证据。目标、范围和必要授权已明确就直接执行。只在目标不明、影响扩大、结果不确定或工具要求独立确认时停下来问。禁止用空写、强制信号、反复下发或短接安全回路来试通信。窗口确认、PLC 回读和机械动作需要各自的证据。
+## 从哪里开始
 
-## 参与测试
+| 目标 | 入口 |
+| --- | --- |
+| 先复现信号分析，或识别新增同型号设备 | [离线示例](examples) · [调试技能](skills/plc-commissioning/SKILL.md) |
+| 把工作站接入 MCP 宿主 | [Windows 安装与源码构建](docs/setup.md) |
+| 用 QQ 接续开发并回传结果 | [R7 配置、指令与测试](fieldlink/README.md) |
+| 用手机浏览器做语音和视频协作 | [局域网](docs/fieldcall-codex.md) · [移动网络](docs/fieldcall-mobile.md) · [可选实时语音](docs/fieldcall-live.md) |
 
-欢迎提交[脱敏后的复现步骤](https://github.com/qocfick-dotcom/freefall-industrial/issues/new/choose)，尤其是不同博途版本、分辨率、焦点丢失、菜单超时和短脉冲漏采。请不要上传客户工程、真实地址、现场视频、证书、密钥或未处理的屏幕截图。
+## 适用边界与开发目标
 
-本项目是独立维护的下游版本，保留上游 MIT 许可与署名。[上游版本与修改说明](docs/upstream.md) · [安全与隐私](SECURITY.md)
+当前面向 **Windows x64 工程工作站上的有人值守调试**。优先验证博途操作，软件版本、语言、缩放、窗口布局和现场接口会影响可用性。发布包不含客户工程、现场地址、机器人密钥、工程软件授权、控制器驱动配置或语音模型。HMI 快捷截图需要按项目接入，无法直接覆盖任意品牌触摸屏。
 
-**English** · A Windows Freefall derivative for industrial commissioning. It adds project-scoped TIA Portal navigation, keyboard and menu focus checks, event capture and reusable PLC troubleshooting skills. Voice comes from the host. Video-assisted field commissioning is a development goal.
+“停止”只中止软件任务。设备是否停稳、下载是否生效、机构是否动作，都需要独立证据。遇到人工接管、明确拒绝或结果未明时，请先核对现场与记录。详见[操作边界](SECURITY.md)。
+
+下一步将让不同项目更容易接入只读报警页，让照片和语音问题能关联到可核实的工程点位，让交接班时能分清已验证、待复核和未执行的工作。欢迎提交[脱敏后的复现步骤](https://github.com/qocfick-dotcom/freefall-fieldlink/issues/new/choose)。
+
+原仓库名为 Freefall Industrial。本项目基于 [Freefall](https://github.com/walidboulanouar/freefall) 独立开发，保留上游 MIT 许可和贡献者署名。[上游与修改记录](docs/upstream.md)
+
+**English** · FieldLink connects an operator’s QQ chat to a Windows engineering workstation and a project-bound Codex conversation. It combines verified TIA Portal navigation, I/O trace analysis and optional read-only HMI screenshots. Site integrations and credentials stay local.

@@ -67,6 +67,7 @@ impl Capture for FakeCapture {
         // frames report the owner the test set.
         let owner = if plan.keep.is_some() { self.owner } else { None };
         Ok(Frame {
+            captured: std::time::Instant::now(),
             jpeg: FIXTURE_JPEG.to_vec(),
             width: FIXTURE_SIZE[0],
             height: FIXTURE_SIZE[1],

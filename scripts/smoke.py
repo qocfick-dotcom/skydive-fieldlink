@@ -20,8 +20,8 @@ async def main():
     async with stdio_client(params) as (rd, wr), ClientSession(rd, wr) as session:
         await session.initialize()
         names = [t.name for t in (await session.list_tools()).tools]
-        assert len(names) == len(set(names)) == 35
-        assert {"freefall_tia_tree", "freefall_step", "windows_mcp_batch",
+        assert len(names) == len(set(names)) == 43
+        assert {"freefall_workbench", "freefall_tia_navigate", "freefall_apps", "freefall_switch", "freefall_scene", "freefall_takeover", "freefall_field_status", "freefall_field_report", "freefall_tia_tree", "freefall_step", "windows_mcp_batch",
                 "freefall_editor_focus", "freefall_bind_editor"} <= set(names)
 
         async def call(name, **params):

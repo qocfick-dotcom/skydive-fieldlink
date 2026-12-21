@@ -1,0 +1,11 @@
+-r requirements.txt
+aiortc==1.17.2
+aioice==0.15.1
+av==19.1.0
+aiohttp==3.14.5
+qrcode==8.3.1
+rapidocr-onnxruntime==1.4.4
+pypdf==7.4.0
+faster-whisper==1.2.1
+psutil>=6,<8
+opencc-python-reimplemented==0.1.7

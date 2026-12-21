@@ -14,6 +14,8 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
+use std::time::{Duration, Instant};
+use windows::Win32::UI::Accessibility::{IUIAutomationTreeWalker, TreeScope_Element};
 use freefall_client_core::backend::{Accessibility, AxAction, Focus};
 use freefall_client_core::offthread::{LIMIT, NOT_ANSWERING, Permit};
 use freefall_client_core::privacy::{AxNode, TargetBinding};
@@ -70,9 +72,19 @@ unsafe fn cached_bool(e: &IUIAutomationElement, id: i32) -> bool {
         .unwrap_or(false)
 }
 /// A cached element of the target, as `uia::read_subtree` walks it.
-struct CachedElement(IUIAutomationElement);
+// The normal path keeps the fast cached tree. A slow provider switches
+// to a time-limited walk on the next read, without touching editor scope.
+struct Walk {
+    partial: std::cell::Cell<bool>,
+    walker: IUIAutomationTreeWalker,
+    cache: IUIAutomationCacheRequest,
+    deadline: Instant,
+    permit: Permit,
+}
 
-impl uia::Cached for CachedElement {
+struct CachedElement<'a>(IUIAutomationElement, Option<&'a Walk>);
+
+impl uia::Cached for CachedElement<'_> {
     fn is_offscreen(&self) -> Option<bool> {
         // SAFETY: a cached read on an element from this thread's UIA client.
         unsafe { self.0.CachedIsOffscreen() }.ok().map(|b| b.as_bool())
@@ -97,10 +109,26 @@ impl uia::Cached for CachedElement {
     }
 
     fn children(&self) -> impl Iterator<Item = Self> {
-        // SAFETY: as above; the list is the element's cached children.
-        let list = unsafe { self.0.GetCachedChildren() }.ok();
+        // SAFETY: COM objects stay on the same UIA worker and are read-only.
+        let list = if self.1.is_none() { unsafe { self.0.GetCachedChildren() }.ok() } else { None };
         let n = list.as_ref().and_then(|l| unsafe { l.Length() }.ok()).unwrap_or(0);
-        (0..n).filter_map(move |i| unsafe { list.as_ref()?.GetElement(i) }.ok().map(CachedElement))
+        let mut previous: Option<IUIAutomationElement> = None;
+        let count = if self.1.is_some() { 60 } else { n };
+        (0..count).map_while(move |i| {
+            let Some(w) = self.1 else {
+                return unsafe { list.as_ref()?.GetElement(i) }.ok().map(|e| CachedElement(e, None));
+            };
+            if Instant::now() >= w.deadline || w.permit.wanted().is_err() { w.partial.set(true); return None; }
+            let next = unsafe {
+                match previous.as_ref() {
+                    Some(e) => w.walker.GetNextSiblingElementBuildCache(e, &w.cache),
+                    None => w.walker.GetFirstChildElementBuildCache(&self.0, &w.cache),
+                }
+            }.ok()?;
+            if i + 1 == count { w.partial.set(true); }
+            previous = Some(next.clone());
+            Some(CachedElement(next, Some(w)))
+        })
     }
 }
 
@@ -113,6 +141,8 @@ pub struct WinAx {
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
+    bounded: bool,
+    partial: bool,
 }
 
 impl WinAx {
@@ -125,6 +155,12 @@ impl WinAx {
             // until then this thread is of no use to the next session step.
             uia.SetTransactionTimeout(LIMIT.as_millis() as u32)
                 .map_err(err("time limit"))?;
+            if background {
+                uia.SetAutoSetFocus(false).map_err(err("disable UIA auto-focus"))?;
+                if uia.AutoSetFocus().map_err(err("read UIA auto-focus"))?.as_bool() {
+                    return Err("uia: implicit background focus enabled".into());
+                }
+            }
             let uia: IUIAutomation = uia.cast().map_err(err("IUIAutomation"))?;
             let cache = uia.CreateCacheRequest().map_err(err("cache request"))?;
             for id in property::CACHED {
@@ -145,6 +181,8 @@ impl WinAx {
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
+                partial: false,
+                bounded: std::env::var("FF_UIA_BOUNDED").as_deref() == Ok("1"),
             })
         }
     }
@@ -182,6 +220,20 @@ impl WinAx {
             }
             out
         }
+    }
+
+    fn check_live(&self, e: &IUIAutomationElement, target: TargetBinding) -> Result<(), String> {
+        if probe::start_time(target.pid) != Some(target.start_time) || !probe::editor_valid(target.pid) {
+            return Err("editor binding changed".into());
+        }
+        // SAFETY: read-only identity checks, no cached password decision.
+        unsafe {
+            if e.CurrentProcessId().ok() != Some(target.pid as i32)
+                || !e.CurrentIsPassword().is_ok_and(|v| !v.as_bool()) {
+                return Err("stale_target: unable to confirm a non-secret control".into());
+            }
+        }
+        Ok(())
     }
 
     fn patterns(e: &IUIAutomationElement) -> Patterns {
@@ -230,6 +282,21 @@ impl Accessibility for WinAx {
         // Only the target's own top-level windows: no other process is read.
         // File Explorer's desktop and taskbars are left out (winlist::ax_windows).
         let mut budget = uia::Budget::default();
+        let started = Instant::now();
+        let walk = if self.bounded {
+            // SAFETY: clone the existing cache, retaining the R2 property set.
+            unsafe {
+                let cache = self.cache.Clone().map_err(err("cache clone"))?;
+                cache.SetTreeScope(TreeScope_Element).map_err(err("cache scope"))?;
+                Some(Walk {
+                    partial: std::cell::Cell::new(false),
+                    walker: self.uia.ControlViewWalker().map_err(err("control walker"))?,
+                    cache,
+                    deadline: started + Duration::from_millis(250),
+                    permit: self.permit.clone(),
+                })
+            }
+        } else { None };
         let windows = probe::windows();
         let classes: Vec<(isize, String)> = winlist::paint_order(&windows, target)
             .into_iter()
@@ -253,15 +320,18 @@ impl Accessibility for WinAx {
                 if probe::owner_of(editor).0 != pid || probe::start_time(pid) != Some(target.start_time) {
                     return Err("uia: editor owner changed".into());
                 }
+                self.permit.wanted()?;
+                if walk.as_ref().is_some_and(|w| Instant::now() >= w.deadline) { break; }
+                let request = walk.as_ref().map_or(&self.cache, |w| &w.cache);
                 // SAFETY: a window of the target, checked just above.
-                let root = match unsafe { self.uia.ElementFromHandleBuildCache(editor, &self.cache) } {
+                let root = match unsafe { self.uia.ElementFromHandleBuildCache(editor, request) } {
                     Ok(r) => r,
-                    Err(e) if e.code().0 as u32 == UIA_E_TIMEOUT => return Err(NOT_ANSWERING.into()),
+                    Err(e) if e.code().0 as u32 == UIA_E_TIMEOUT => { self.bounded = true; return Err(NOT_ANSWERING.into()); },
                     Err(_) => continue, // closed between the list and the read
                 };
                 self.permit.wanted()?;
                 let mut read = |e: &CachedElement, under_password| self.read(e, under_password);
-                if let Some(mut e) = uia::read_subtree(&CachedElement(root), false, 0, None, &mut budget, &mut read) {
+                if let Some(mut e) = uia::read_subtree(&CachedElement(root, walk.as_ref()), false, 0, None, &mut budget, &mut read) {
                 // For uia::layer: a popup menu is a top-level window of its own,
                 // and a dialog of another window has that window as its owner.
                 e.top_level = true;
@@ -273,9 +343,16 @@ impl Accessibility for WinAx {
                 }
             }
         }
+        self.partial = budget.kept >= uia::MAX_NODES || budget.seen >= uia::MAX_SEEN
+            || walk.as_ref().is_some_and(|w| w.partial.get() || Instant::now() >= w.deadline);
+        if started.elapsed() > Duration::from_millis(750) || budget.seen >= uia::MAX_SEEN {
+            self.bounded = true;
+        }
         let start = probe::memo_start_time();
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
     }
+
+    fn partial_tree(&self) -> bool { self.partial }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
         let start = probe::memo_start_time();
@@ -283,6 +360,7 @@ impl Accessibility for WinAx {
             .ok_or("stale_target")?
             .clone();
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
+        self.check_live(&live, target)?;
         let mut e = found;
         e.patterns = Self::patterns(&live);
         // The current text, to append to (never read for a password field:
@@ -303,9 +381,12 @@ impl Accessibility for WinAx {
         } else {
             None
         };
+        if matches!(action, AxAction::Insert(_)) && current.as_deref().map(uia::clip_value) != e.value {
+            return Err("stale_target: value changed".into());
+        }
         let act = uia::plan_act(&e, action, current.as_deref(), self.background)?;
         // The user may have stopped while the reads above waited for the app.
-        if !probe::editor_valid(target.pid) {return Err("editor binding changed".into());}
+        self.check_live(&live, target)?;
         self.permit.take()?;
         // SAFETY: pattern calls on a live element of the bound target.
         unsafe {
@@ -332,10 +413,33 @@ impl Accessibility for WinAx {
             }
         }
         .map_err(err("act"))?;
+        if let UiaAct::SetValue(expected) = &act {
+            // A successful SetValue only acknowledges delivery. Poll the original
+            // element, never send a second edit, even if the first one was delayed.
+            let deadline = Instant::now() + Duration::from_millis(300);
+            loop {
+                self.check_live(&live, target)?;
+                // SAFETY: the bound non-password field was checked immediately above.
+                let result = unsafe {
+                    live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                        .and_then(|pattern| pattern.CurrentValue())
+                };
+                if result.is_ok_and(|v| v.to_string() == *expected) { break; }
+                if Instant::now() >= deadline {
+                    return Err("type_unverified: inspect field, never replay".into());
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
         Ok(act.via())
     }
     fn focus(&mut self, target: TargetBinding) -> Option<Focus> {
         if !probe::editor_valid(target.pid) {return None;}
+        if probe::selected_window().is_some() {
+            // SAFETY: do not report focus from a sibling in the same process.
+            let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            if !probe::within_editor_scope(fg, target.pid) { return None; }
+        }
         if probe::start_time(target.pid) != Some(target.start_time) {
             return None;
         }

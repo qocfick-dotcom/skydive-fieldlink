@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::SeqCst};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use crate::backend::{Accessibility, AxAction};
+use crate::backend::{Accessibility, AxAction, Focus};
 use crate::privacy::{AxNode, TargetBinding};
 use crate::protocol::AxElement;
 
@@ -64,6 +64,7 @@ pub struct OffThread {
     signals: Signals,
     mark: (u64, u64),
     takeover: bool,
+    partial: bool,
 }
 
 impl OffThread {
@@ -100,6 +101,7 @@ impl OffThread {
             mark: signals(),
             signals,
             takeover: false,
+            partial: false,
         })
     }
 
@@ -137,11 +139,23 @@ impl OffThread {
         let (tx, answer) = channel();
         let running = self.running.clone();
         let job: Job = Box::new(move |ax| {
+            struct RunningGuard(Arc<AtomicBool>);
+            impl Drop for RunningGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, SeqCst);
+                }
+            }
+            let guard = RunningGuard(running);
             let r = f(ax);
-            running.store(false, SeqCst);
+            // Clear `running` BEFORE waking the caller so back-to-back calls
+            // never hit a spurious LOOK_EVERY sleep; on panic, Drop clears it.
+            drop(guard);
             let _ = tx.send(r);
         });
-        self.jobs.send(job).map_err(|_| "uia: its thread ended")?;
+        if self.jobs.send(job).is_err() {
+            self.running.store(false, SeqCst);
+            return Err("uia: its thread ended".into());
+        }
         loop {
             match answer.recv_timeout(LOOK_EVERY) {
                 Ok(r) => return r,
@@ -156,19 +170,32 @@ impl OffThread {
     }
 }
 
-impl Accessibility for OffThread {
-    fn focus(&mut self, target: TargetBinding) -> Option<crate::backend::Focus> {
-        self.call(move |ax| Ok(ax.focus(target))).ok().flatten()
+impl Drop for OffThread {
+    fn drop(&mut self) {
+        self.permit.withdraw();
     }
+}
+
+impl Accessibility for OffThread {
     fn watch(&mut self, takeover: bool) {
         self.mark = (self.signals)();
         self.takeover = takeover;
     }
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
-        self.call(move |ax| ax.tree(target, region, frame))
+        self.partial = true;
+        let (nodes, partial) = self.call(move |ax| {
+            let nodes = ax.tree(target, region, frame)?;
+            Ok((nodes, ax.partial_tree()))
+        })?;
+        self.partial = partial;
+        Ok(nodes)
     }
+    fn partial_tree(&self) -> bool { self.partial }
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
         let (element, action) = (element.clone(), action.clone());
         self.call(move |ax| ax.act(target, &element, &action))
+    }
+    fn focus(&mut self, target: TargetBinding) -> Option<Focus> {
+        self.call(move |ax| Ok(ax.focus(target))).ok().flatten()
     }
 }

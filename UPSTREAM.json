@@ -1,10 +1,83 @@
 {
   "base": "8fc22dd0255aebf05d1aa777dd2920ebdcdd472a",
-  "release": "0.3.0-win1217-r2",
+  "release": "0.4.2",
+  "R7": {
+    "name": "Freefall FieldLink",
+    "based_on": "0.3.0-win1221-r6",
+    "local_changes": ["qq_c2c", "codex_threads", "project_workspace", "session_grant", "scoped_review", "voice_and_attachments", "image_delivery", "read_only_hmi", "tia_monitor_verification"]
+  },
+  "upstream_updates": "67d375713405aab12cea4bc5eadab121d822af71",
+  "windows_reference": "https://github.com/hyy829119/freefall/tree/e30e1892e1aa6b2b95c7b3c6fbd89667861d535e",
+  "adapted_PRs": [
+    1215,
+    1254,
+    1845,
+    1754,
+    2135,
+    2400,
+    2461,
+    2505,
+    2548,
+    2561,
+    2584,
+    2609
+  ],
   "upstream": "https://github.com/walidboulanouar/freefall",
   "PRs": {
     "1295": "a10bd8f48a2b6fc9679c09366f221ee24933ecdd",
     "1782": "efada2d9525263526e9dddd36b0b063c8f8063b7"
   },
-  "arch": "x86_64-pc-windows-msvc"
+  "arch": "x86_64-pc-windows-msvc",
+  "industrial_release": "0.4.2",
+  "R5.1": {
+    "based_on": "0.3.0-win1220-r5",
+    "local_changes": [
+      "tia_views",
+      "tia_program_tree",
+      "tia_block_tabs",
+      "tia_db_to_scl"
+    ]
+  },
+  "R5": {
+    "based_on": "0.3.0-win1220-r4",
+    "local_changes": [
+      "windows_capture",
+      "private_scene",
+      "bounded_navigation",
+      "application_switching",
+      "paired_mobile_stop"
+    ]
+  },
+  "R4": {
+    "windows_community": "https://github.com/hyy829119/freefall/tree/dev-cn-freefall-0.4.0-pr2",
+    "qwen_reference": "f218f635d8e162fcb2d5c7bbf5e51d86edaf7af1",
+    "source_diff_sha256": {
+      "1754": "e40242975a24726d322b35851f87ef506705d5aa575fa2498951305907d0c3dd",
+      "2135": "1ee5333a71f5967e14b5d4cf272221c79b80740d41807cfec09a5b6904e0f985",
+      "2400": "fc7fb75ae7f90ed7b2e4641be2c7dd9c7046a81993f6624120fc97b062699f9d",
+      "2461": "6b09e22020c900a0397cba9b0b76ad8c3dd2042492a820cb78bd0f41d0d706ef",
+      "2505": "9523cce8022bc50b633d00a7ed6374930c22ed5f3b819c07c7a350099b864689"
+    }
+  },
+  "R6": {
+    "based_on": "0.3.0-win1221-r5.1",
+    "windows_reference": "61fc5e9a8d1fde0b9ae41d840145728747626f84",
+    "source_diff_sha256": {
+      "2548": "4726b23265e7a7f4752bd47a3954bf5627a90b0ab7eccbfe7668ef338718781c",
+      "2561": "0a02b82c8a264e1d8d2a825af5403132b89d6dc9839031733bcb8ba41483f6cf",
+      "2584": "6999d740e65099034bbc846be09bb28b047c3901eeab1481437e27a8727ba2e0",
+      "2609": "f90ff44412d5f85e646949eb8b6172b8ba9294a4f5b6b3b5801f947963ae65a3",
+      "2635": "d04eb05675d70570b167ead52a53b59ff4535a477d189126d06ece31a327ede2"
+    },
+    "reference_only": [
+      2635
+    ],
+    "local_changes": [
+      "workbench",
+      "tia_cross_reference_recheck",
+      "tia_route_index",
+      "read_only_observation",
+      "point_questions"
+    ]
+  }
 }

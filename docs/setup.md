@@ -11,7 +11,9 @@
 
 ## 启动 MCP
 
-1. 解压 [Windows 发行包](https://github.com/qocfick-dotcom/freefall-industrial/releases) 到可写目录，核对发布页的 SHA-256。二进制未签名，源码可审查和重建。GitHub 自动生成的 Source code 不含 EXE。从源码使用时在仓库根目录先执行 `.\scripts\build.ps1`。
+R4 支持独立启动[工位诊断页](station.md)，无需先启动 MCP 或手机通话。页面使用现场通话的 Python 环境。
+
+1. 解压 [Windows 发行包](https://github.com/qocfick-dotcom/freefall-fieldlink/releases) 到可写目录，核对发布页的 SHA-256。二进制未签名，源码可审查和重建。GitHub 自动生成的 Source code 不含 EXE。从源码使用时在仓库根目录先执行 `.\scripts\build.ps1`。
 2. 在该目录打开 PowerShell，执行 `.\scripts\setup.ps1`。脚本使用 uv 创建 Python 3.13 的 `.venv` 和 Python 3.14 的 `.venv-uia`。未使用工程界面时可用 `-WithoutUIA` 仅安装基础服务。脚本只打印示例配置，不会改写宿主配置。
 3. 需要窗口捕获时，使用交互终端运行下面的首次连接测试。它启动一个临时测试窗口，只请求这个进程的私有干运行会话，由上游原生客户端展示接收方。按提示决定是否同意。不会连接 PLC。拒绝后仍可使用本地离线脚本。
 
@@ -19,10 +21,12 @@
 .\.venv\Scripts\python.exe -I -B -X utf8 scripts\first_use.py
 ```
 
-4. 把安装脚本输出的 TOML 加到 Codex 配置中的一个 `[mcp_servers.freefall]` 节。其他宿主按相同的 Python 路径、参数、工作目录和环境变量配置 stdio。重新加载服务后调用 `freefall_status`，预期 `release` 为 `0.3.0-industrial.2`。若显示其他版本，检查宿主是否仍绑定旧进程。
+4. 把安装脚本输出的 TOML 加到 Codex 配置中的一个 `[mcp_servers.freefall]` 节。其他宿主按相同的 Python 路径、参数、工作目录和环境变量配置 stdio。重新加载服务后调用 `freefall_status`，预期 `release` 为 `0.4.2`。若显示其他版本，检查宿主是否仍绑定旧进程。
 5. 若要自动置前后台窗口或调用 `winapp_find`，另行安装支持 `winapp ui` 的 Microsoft WinApp CLI。在 `[mcp_servers.freefall.env]` 下增加 `FF_WINAPP_EXE`，值为本机 winapp.exe 的绝对路径。默认查找 `tools/winapp.exe`。未安装时可以手动将目标置前，项目树读写仍要遵守窗口绑定。已有独立 Windows-MCP 运行环境时，`FF_UIA_PYTHON` 可指定其 Python 绝对路径。
 
 仅把已授权、必要的窗口数据交给宿主。回环桥接并不控制宿主模型的数据去向。参见[隐私说明](../SECURITY.md)。
+
+R6 的[协作工作台](skydive.md)和博途导航需要默认安装的 UIA 环境。只有后台置前需要 WinApp CLI。确认宿主已加载 43 个工具后，可使用[应用切换与自动接管](takeover.md)。画面识别可选本机 OCR，基础窗口定位和控件导航无需语音模型。
 
 ## 常用操作
 

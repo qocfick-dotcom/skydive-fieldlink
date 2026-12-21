@@ -40,6 +40,10 @@ pub fn find_target(name: &str) -> Result<TargetBinding, String> {
         let pid = value.parse::<u32>().map_err(|_| "Invalid editor PID".to_owned())?;
         candidates.retain(|w| w.pid == pid && pid != 0);
     }
+    if let Some((root, pid)) = probe::selected_window() {
+        if !probe::editor_valid(pid) { return Err("selected window unavailable".into()); }
+        candidates.retain(|w| w.hwnd == root.0 as isize && w.pid == pid);
+    }
     winlist::find_target_in(
         &candidates,
         name,

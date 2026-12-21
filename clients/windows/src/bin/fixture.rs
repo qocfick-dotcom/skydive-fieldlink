@@ -29,7 +29,7 @@ mod app {
     use windows::Win32::UI::WindowsAndMessaging::{
         BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOHSCROLL, ES_PASSWORD,
         GetDlgItem, GetMessageW, GetWindowTextW, HMENU, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostMessageW,
-        PostQuitMessage, RegisterClassW, SW_SHOW, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
+        PostQuitMessage, RegisterClassW, SetWindowTextW, SW_SHOW, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
         WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_POPUP, WS_TABSTOP,
         WS_VISIBLE,
     };
@@ -59,6 +59,23 @@ mod app {
             WM_COMMAND
                 if (wparam.0 & 0xFFFF) as i32 == BUTTON_ID && ((wparam.0 >> 16) & 0xFFFF) as u32 == BN_CLICKED =>
             {
+                // An opt-in state machine for the paired R4/R5 benchmark. The
+                // normal fixture retains its original UI and stdout protocol.
+                if std::env::var_os("FF_FIXTURE_NAV").is_some() {
+                    let title = text(hwnd, BUTTON_ID);
+                    let next = match title.as_str() {
+                        "Press me" => w!("Properties"),
+                        "Properties" => w!("Details"),
+                        _ => w!("Press me"),
+                    };
+                    // SAFETY: owned controls of this isolated test process.
+                    unsafe {
+                        if let Ok(child) = GetDlgItem(Some(hwnd), BUTTON_ID) {
+                            let _ = SetWindowTextW(child, next);
+                        }
+                    }
+                    println!("clicked {title}");
+                }
                 println!("pressed name={}", text(hwnd, NAME_ID));
                 let _ = std::io::stdout().flush();
                 LRESULT(0)
@@ -67,6 +84,17 @@ mod app {
                 println!("hanging");
                 let _ = std::io::stdout().flush();
                 std::thread::sleep(std::time::Duration::from_secs(15));
+                LRESULT(0)
+            }
+            v if v == WM_APP + 1 => {
+                // SAFETY: scoped to our own button. Simulates an external update.
+                unsafe {
+                    if let Ok(child) = GetDlgItem(Some(hwnd), BUTTON_ID) {
+                        let _ = SetWindowTextW(child, if wparam.0 == 1 { w!("Details") } else { w!("Press me") });
+                    }
+                }
+                println!("changed {}", text(hwnd, BUTTON_ID));
+                let _ = std::io::stdout().flush();
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -132,7 +160,7 @@ mod app {
                 WINDOW_EX_STYLE(0),
                 class,
                 w!("Freefall Fixture"),
-                WS_POPUP | WS_BORDER | WS_VISIBLE,
+                WS_POPUP | WS_BORDER,
                 120,
                 120,
                 440,
@@ -169,11 +197,17 @@ mod app {
                 BUTTON_ID,
                 [100, 110, 140, 34],
             )?;
-            let _ = ShowWindow(hwnd, SW_SHOW);
+            let nav = std::env::var_os("FF_FIXTURE_NAV").is_some();
+            let _ = ShowWindow(hwnd, if nav {
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE
+            } else { SW_SHOW });
             SetTimer(Some(hwnd), 1, LIFETIME_MS, None);
             let window = hwnd.0 as isize;
             std::thread::spawn(move || {
                 for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                    if matches!(line.trim(), "show" | "reset") && std::env::var_os("FF_FIXTURE_NAV").is_some() {
+                        let _ = PostMessageW(Some(HWND(window as *mut _)), WM_APP + 1, WPARAM(usize::from(line.trim()=="show")), LPARAM(0));
+                    }
                     if line.trim() == "hang" {
                         // A message to our own window.
                         let _ = PostMessageW(Some(HWND(window as *mut _)), WM_APP, WPARAM(0), LPARAM(0));

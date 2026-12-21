@@ -137,9 +137,10 @@ pub struct Client<T: Transport> {
     background_actions: u8,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    layout: Vec<(isize, [i32; 4])>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
-    last_table: Option<(Vec<AxElement>, [u32; 2])>,
+    last_table: Option<(Vec<AxElement>, [u32; 2], bool)>,
     table_serial: u32,
     arbiter: InputArbiter,
     /// Commands not finished yet, the running one first.
@@ -181,6 +182,7 @@ impl<T: Transport> Client<T> {
             background_actions: 0,
             seq: 0,
             frames: VecDeque::new(),
+            layout: Vec::new(),
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -319,6 +321,14 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    pub(crate) fn adaptive(&self) -> bool {
+        self.binding().is_some() && self.b.capture.adaptive()
+    }
+
+    pub(crate) fn frame_arrived(&self) -> bool {
+        self.b.capture.take_dirty()
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {
@@ -338,9 +348,10 @@ impl<T: Transport> Client<T> {
                 return Ok(false);
             }
         };
-        // Commands run in this same loop, so every input acknowledged so far
-        // was posted before this instant and none during the grab.
-        let captured = self.now();
+        // Backends stamp the pixels when they were acquired. Buffered
+        // backends (Windows.Graphics.Capture, Wayland PipeWire) can return a
+        // frame that predates the commands above; keep that earlier time so
+        // the brain does not count it as showing them (#1733).
         let frame = self.b.capture.grab(display, &plan)?;
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
             self.log
@@ -350,8 +361,14 @@ impl<T: Transport> Client<T> {
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
+        let sent = self.now();
+        let captured = frame
+            .captured
+            .saturating_duration_since(self.started)
+            .as_secs_f64()
+            .min(sent);
         self.t
-            .send_binary(media::encode(MediaKind::ScreenFrame, self.now(), seq, &frame.jpeg))?;
+            .send_binary(media::encode(MediaKind::ScreenFrame, sent, seq, &frame.jpeg))?;
         let private = plan.keep.is_some();
         let meta = FrameMeta {
             seq,
@@ -365,6 +382,12 @@ impl<T: Transport> Client<T> {
             captured: Some(captured),
         };
         self.send(ev::FRAME_META, &meta)?;
+        let layout = self.b.capture.layout_key();
+        if layout != self.layout {
+            self.frames.clear();
+            self.tables.clear();
+            self.layout = layout;
+        }
         self.frames.push_back((
             seq,
             Mapping {
@@ -397,7 +420,8 @@ impl<T: Transport> Client<T> {
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.read_tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
-        if self.last_table.as_ref() == Some(&(elements.clone(), size))
+        let truncated = truncated || self.b.ax.partial_tree();
+        if self.last_table.as_ref() == Some(&(elements.clone(), size, truncated))
             && let Some((table, _)) = self.tables.back()
         {
             let table = table.clone();
@@ -419,7 +443,7 @@ impl<T: Transport> Client<T> {
         while self.tables.len() > KEEP_TABLES {
             self.tables.pop_front();
         }
-        self.last_table = Some((elements.clone(), size));
+        self.last_table = Some((elements.clone(), size, truncated));
         self.send(
             ev::AX_ELEMENTS,
             &AxElements {
@@ -605,6 +629,18 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
+        if events.iter().any(|e| matches!(e, plan::PlannedEvent::MouseMove { .. } | plan::PlannedEvent::Scroll { .. })) {
+            self.b.capture.refresh();
+            if self.b.capture.layout_key() != self.layout {
+                return Err("display_changed: inspect a fresh frame".into());
+            }
+            let bounds = self.b.capture.display_bounds(self.cfg.scope.display()).ok_or("unknown display")?;
+            let fresh = privacy::plan_capture(&self.cfg.scope, bounds, &self.b.capture.windows())
+                .map_err(|_| "off_target_window")?;
+            if mapping.region != fresh.region {
+                return Err("window_moved: inspect a fresh frame".into());
+            }
+        }
         match self.b.input.post(&events, self.cfg.mode, target) {
             Ok(via) => {
                 if !matches!(
@@ -755,6 +791,12 @@ impl<T: Transport> Client<T> {
             Line::TypeElement { text, .. } => AxAction::Insert(text.clone()),
             _ => unreachable!(),
         };
+        if current.dialog != el.dialog {
+            return Err("stale_target".into());
+        }
+        if matches!(action, AxAction::Insert(_)) && current.value != el.value {
+            return Err("stale_target: field changed before typing".into());
+        }
         if current.enabled == Some(false) && action != AxAction::Focus {
             return Err("element_disabled".into());
         }

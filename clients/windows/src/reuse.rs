@@ -56,6 +56,7 @@ mod tests {
 
     fn frame(bytes: &[u8]) -> Frame {
         Frame {
+            captured: std::time::Instant::now(),
             jpeg: bytes.to_vec(),
             width: 2,
             height: 1,
@@ -71,6 +72,7 @@ mod tests {
         cache.remember(("display", 1), &first);
         let reused = cache.reuse(&("display", 1), false).expect("unchanged frame");
         assert_eq!(reused.jpeg, b"first");
+        assert_eq!(reused.captured, first.captured);
     }
 
     #[test]

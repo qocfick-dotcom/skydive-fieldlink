@@ -5,6 +5,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 from freefall.config import load_config
 from freefall.server import Session
+from scene import Scene
 ROOT=Path(sys.executable).parents[2]
 
 class Desktop:
@@ -18,9 +19,12 @@ class Desktop:
         self.error=''
         self.started=time.monotonic()
         self.verified=False
-        self.binding=self.panel=None
+        self.scene=Scene()
+        self.binding=self.panel=self.window=None
 
     def check_binding(self):
+        if self.window:
+            self.window.check()
         if self.binding:
             from engineering import _identity
             key,path,identity=self.binding
@@ -80,6 +84,10 @@ class Desktop:
                     if obj['type'] not in ('media.frame.meta','ax.elements','ax.result','client.state','computer.command.results','computer.input.nack','confirm.reply'):
                         raise ValueError('Unexpected event '+obj['type'])
                 await s.receive(msg)
+                if isinstance(msg,str) and obj["type"]=="media.frame.meta":
+                    frame=s.ring.newest()
+                    if frame and frame.seq==obj["data"]["seq"]:
+                        self.scene.offer(frame)
                 if not isinstance(msg,str) or obj["type"] in ('ax.elements','client.state'):
                     self.frame_changed.set()
         except ConnectionClosed:
@@ -109,6 +117,11 @@ class Desktop:
             env['FF_TIA_PROJECT']=str(self.binding[1])
             env['FF_TIA_HWND']=str(self.binding[2][0])
         env.pop('FF_ENGINEERING_PID',None)
+        env.pop('FF_WINDOW_HWND',None)
+        if self.window:
+            self.window.check()
+            if not self.binding or self.binding[0]!='tia':
+                env['FF_WINDOW_HWND']=str(self.window.hwnd)
         env.pop('FF_ENGINEERING_PANEL',None)
         if editor_panel is not None:env['FF_ENGINEERING_PANEL']=str(editor_panel)
         if editor_pid is not None:env['FF_ENGINEERING_PID']=str(editor_pid)
@@ -179,3 +192,4 @@ class Desktop:
         if self.listener:
             self.listener.close()
             await self.listener.wait_closed()
+        await self.scene.close()

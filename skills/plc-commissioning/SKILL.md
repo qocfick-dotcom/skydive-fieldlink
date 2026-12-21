@@ -43,6 +43,7 @@ description: 跨项目 PLC 现场调试、语音联调与续调。用于设备�
 
 ## 按需查阅
 
+- [手机优先使用当前任务的原生实时语音，另有 Freefall 转写问答](references/field-dialog.md)
 - [工程会话、Freefall 窗口、下载与恢复](references/engineering.md)
 - [网络、首次接入和同型号设备分配](references/network.md)
 - [触摸屏、实时对点、图纸和安全信号](references/signals.md)
