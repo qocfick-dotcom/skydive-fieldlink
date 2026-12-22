@@ -19,7 +19,20 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r fieldlink/requirements.txt
       - run: python -I -B -X utf8 -m unittest discover -s tests -v
-      - run: python -I -B -X utf8 -m unittest discover -s fieldlink/tests -v
+      - name: Test FieldLink with a disposable offline Codex profile
+        shell: pwsh
+        run: |
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'skydive-offline'
+          $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'Local'
+          $config = Join-Path $env:USERPROFILE '.codex'
+          New-Item -ItemType Directory -Path $config, $env:LOCALAPPDATA -Force | Out-Null
+          @'
+          [mcp_servers.skydive]
+          enabled = true
+          [mcp_servers.superplc.tools.superplc_read_block]
+          approval_mode = "approve"
+          '@ | Set-Content -Encoding utf8 (Join-Path $config 'config.toml')
+          python -I -B -X utf8 -m unittest discover -s fieldlink/tests -v
       - run: python -I -B -X utf8 scripts/smoke.py
       - uses: actions/setup-python@v5
         with:

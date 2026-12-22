@@ -120,7 +120,9 @@ uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements-vis
 
 ## 离线验证
 
-在安装依赖后执行以下命令。测试用临时文件、合成图片和模拟回执，不需要绑定账号。
+工作站安装依赖、加载上述 Codex 工具配置后，可执行下列命令。测试使用临时文件、合成图片和模拟回执，无需登录 QQ。部分用例会读取 Codex 配置文件的时间戳及工具可用范围。
+
+在没有 Codex 配置的干净测试机上，请按 [Windows 离线工作流](../.github/workflows/offline.yml) 的 `Test FieldLink` 步骤，在临时目录创建隔离的测试用户配置。该步骤仅模拟工具声明，不含服务命令、账号或设备连接。请勿用测试配置替换工作站配置。
 
 ```powershell
 .\.venv\Scripts\python.exe -I -B -X utf8 -m unittest discover -s fieldlink/tests -v
