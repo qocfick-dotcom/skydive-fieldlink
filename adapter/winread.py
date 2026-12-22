@@ -4,9 +4,9 @@ from typing import Literal
 import asyncio,os,time,sys,json,subprocess
 import win32gui as gui,win32process,win32api,ctypes
 from engineering import _identity,_launch_path,EXT
-base=Path(os.environ['LOCALAPPDATA'])/'Programs/Codex-Engineering'
-app=base/'winapp-0.8.0/winapp.exe'
-python=base/'wmcp-0.9.1/Scripts/python.exe'
+base=Path(__file__).resolve().parents[1]
+app=Path(os.environ.get('FF_WINAPP_EXE',base/'tools/winapp.exe'))
+python=Path(os.environ.get('FF_UIA_PYTHON',base/'.venv-uia/Scripts/python.exe'))
 guard=asyncio.Lock()
 worker=None
 flags=subprocess.CREATE_NO_WINDOW
@@ -96,6 +96,8 @@ def panel(h,pid,key,scope):
     return result[0]
 
 async def cli(args):
+    if not app.is_absolute() or not app.is_file():
+        raise ValueError('Set FF_WINAPP_EXE to the full path of Microsoft WinApp CLI or focus the editor manually.')
     p=await asyncio.create_subprocess_exec(str(app),*args,'--json',stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,stdin=subprocess.DEVNULL,creationflags=flags,env=env)
     try:
@@ -117,6 +119,8 @@ async def _ask_worker(target,pid,q,queries,keyboard,tree_focus,menu_focus):
     global worker
     warm=worker is not None and worker.returncode is None
     if not warm:
+        if not python.is_absolute() or not python.is_file():
+            raise ValueError('Install requirements-uia.txt in .venv-uia or set FF_UIA_PYTHON to its Python interpreter.')
         worker=await asyncio.create_subprocess_exec(str(python),'-I','-B','-X','utf8',str(Path(__file__).with_name('winworker.py')),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=flags,env=env,limit=3<<20)
     try:
@@ -247,7 +251,7 @@ def register(server):
 
     async def focus_verified(software,project_path,pid,fit,lease):
             if 'lite_prepare' in globals():
-                if software!='tia' or fit:raise ValueError('Lite authorizes TIA focus only')
+                if software!='tia' or fit:raise ValueError('FieldLink authorizes TIA focus only')
                 tick=await lite_prepare(project_path,pid,None)
                 if win32api.GetLastInputInfo()!=tick:raise ValueError('user input')
             current=verify(software,project_path,pid,allow_iconic=True)
