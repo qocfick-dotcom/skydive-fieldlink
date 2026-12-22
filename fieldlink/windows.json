@@ -1,0 +1,10 @@
+{
+  "notepad":{"label":"记事本","roles":["document","menuitem","button","checkbox","tab"],"navigation":["menuitem","tab"],"scroll":true},
+  "charmap":{"label":"字符映射表","roles":["combobox","checkbox","button","field"],"navigation":["checkbox"],"scroll":true},
+  "winver":{"label":"Windows 版本","roles":["button","text","link"],"navigation":[]},
+  "mspaint":{"label":"画图","roles":["tab","checkbox","combobox","button"],"navigation":["tab"]},
+  "calculatorapp":{"label":"计算器","roles":["button","text","tab"],"navigation":["tab"]},
+  "excel":{"label":"Excel","roles":["tab","button","checkbox","combobox"],"navigation":["tab"]},
+  "winword":{"label":"Word","roles":["tab","button","checkbox","combobox"],"navigation":["tab"]},
+  "freefall-fixture":{"label":"Freefall 测试窗口","roles":["button","field"],"navigation":["button"],"entry":["field"]}
+}

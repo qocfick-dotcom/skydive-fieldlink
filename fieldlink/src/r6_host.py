@@ -1,4 +1,4 @@
-"""Expose R6 plus one inspect-only entry. The navigation tool retains its own approval."""
+"""Compatibility entry. Expose R9 plus one inspect-only entry. The navigation tool retains its own approval."""
 import sys,asyncio,json,os,time,re
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -31,6 +31,8 @@ def authorize(project,pid,plc,monitor=False):
 def route(project,pid,plc,steps):
     from tia_navigation import Jump
     v=authorize(project,pid,plc)
+    if any(s.op=='network' for s in steps) and (v['state']!='Offline' or v.get('monitor')):
+        raise ValueError('Network view requires a verified offline project')
     raw=[s.model_dump() for s in steps]
     return [Jump.model_validate(s) for s in plan_steps(raw,v.get('target'))]
 
@@ -59,6 +61,9 @@ async def freefall_tia_inspect(project_path:str,pid:int,plc:str)->dict:
         raise ValueError('Existing private session in use')
     return await bridge.tia_navigate(project_path,pid,plc,[],mode='inspect',foreground=False)
 
+# Generic desktop plans belong to the shared service. No secondary model writer.
+for _name in ('freefall_find','freefall_state','freefall_action','freefall_execute','freefall_wait','freefall_verify'):
+    server.remove_tool(_name)
 if '--monitor' in sys.argv or '--readonly' in sys.argv:
     for tool in asyncio.run(server.list_tools()):
         if tool.name not in ('freefall_tia_inspect','freefall_tia_navigate','freefall_status'):

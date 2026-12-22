@@ -292,6 +292,12 @@ pub struct AxFocus {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct AxElement {
+    // R9. Keep both identities client-side. Never serialize local window
+    // handles or enclosing row text to the brain.
+    #[serde(skip)]
+    pub window: Option<i64>,
+    #[serde(skip)]
+    pub items: Vec<(Option<String>, String)> ,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub n: Option<u32>,
     pub role: String,

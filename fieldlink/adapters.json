@@ -1,0 +1,55 @@
+{
+  "freefall": {
+    "enabled": true,
+    "startup_timeout_sec": 45,
+    "tool_timeout_sec": 90,
+    "env": {
+      "FREEFALL_DECIDER": "local"
+    },
+    "tools": {
+      "freefall_apps": {
+        "approval_mode": "approve"
+      },
+      "freefall_elements": {
+        "approval_mode": "approve"
+      },
+      "freefall_observe": {
+        "approval_mode": "approve"
+      },
+      "freefall_scene": {
+        "approval_mode": "approve"
+      },
+      "freefall_status": {
+        "approval_mode": "approve"
+      },
+      "freefall_task_status": {
+        "approval_mode": "approve"
+      },
+      "freefall_tasks": {
+        "approval_mode": "approve"
+      },
+      "freefall_wait_change": {
+        "approval_mode": "approve"
+      }
+    }
+  },
+  "freefall_lab": {
+    "enabled": true,
+    "startup_timeout_sec": 30,
+    "tool_timeout_sec": 200,
+    "tools": {
+      "freefall_lab_confirm": {
+        "approval_mode": "approve"
+      },
+      "freefall_lab_record_read": {
+        "approval_mode": "approve"
+      },
+      "freefall_lab_route": {
+        "approval_mode": "approve"
+      },
+      "freefall_lab_session_status": {
+        "approval_mode": "approve"
+      }
+    }
+  }
+}

@@ -198,6 +198,7 @@ impl FrameGuard {
 /// One accessibility node as an OS backend reads it, rect in frame pixels.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AxNode {
+    pub window: Option<i64>,
     /// Normalized role: button, field, link, tab, menuitem, cell, row, checkbox,
     /// radio, combobox, slider, text, image, group, window, ...
     pub role: String,
@@ -233,6 +234,9 @@ const DIALOG_NODES: usize = 80;
 /// at DIALOG_LIMIT characters. A bounded walk that never reads under a
 /// secure field nor into another process's nodes.
 pub fn dialog_text(d: &AxNode, binding: TargetBinding) -> String {
+    context_text(d,binding,false)
+}
+fn context_text(d: &AxNode,binding: TargetBinding,row: bool) -> String {
     let own = d
         .title
         .as_deref()
@@ -249,6 +253,7 @@ pub fn dialog_text(d: &AxNode, binding: TargetBinding) -> String {
         if n.secure || n.owner != Some(binding) {
             continue; // and nothing under it
         }
+        if row && n.role == "row" { continue; }
         if n.role == "text"
             && let Some(t) = n.title.as_deref().or(n.value.as_deref())
         {
@@ -281,15 +286,21 @@ const CONTENT: [&str; 2] = ["text", "image"];
 /// secure fields and their subtrees, and nodes whose centre is outside the
 /// frame are dropped.
 pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
-    type Found<'a> = Vec<(u8, Option<&'a str>, &'a AxNode, Option<String>)>;
+    type Found<'a> = Vec<(u8, Option<&'a str>, &'a AxNode, Option<String>, Vec<(Option<String>,String)>)>;
     let mut found: Found = Vec::new();
     /// `dialog`: the text of the innermost dialog `n` sits in. A dialog with
     /// no text keeps the one around it: the field is never dropped.
-    fn walk<'a>(n: &'a AxNode, layer: Option<&'a str>, binding: TargetBinding, frame: [u32; 2], dialog: Option<&str>, out: &mut Found<'a>) {
+    fn walk<'a>(n: &'a AxNode, layer: Option<&'a str>, binding: TargetBinding, frame: [u32; 2], dialog: Option<&str>, items: &[(Option<String>, String)], out: &mut Found<'a>) {
         if n.secure || n.owner != Some(binding) {
             return; // the whole subtree
         }
         let layer = n.layer.as_deref().or(layer);
+        let mut nested;
+        let items = if matches!(n.role.as_str(),"row"|"cell") {
+            nested = items.to_vec();
+            nested.push((n.id.clone(), context_text(n,binding,true)));
+            nested.as_slice()
+        } else { items };
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
         let inside = cx >= 0 && cy >= 0 && cx < frame[0] as i64 && cy < frame[1] as i64;
         let group = if CONTROLS.contains(&n.role.as_str()) {
@@ -300,24 +311,25 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
             None
         };
         if let (Some(g), true) = (group, inside) {
-            out.push((g, layer, n, dialog.map(str::to_string)));
+            out.push((g, layer, n, dialog.map(str::to_string),items.to_vec()));
         }
         let own = n.dialog.then(|| dialog_text(n, binding)).filter(|t| !t.is_empty());
         let inner = own.as_deref().or(dialog);
         for c in &n.children {
-            walk(c, layer, binding, frame, inner, out);
+            walk(c, layer, binding, frame, inner, items, out);
         }
     }
     for r in roots {
-        walk(r, None, binding, frame, None, &mut found);
+        walk(r, None, binding, frame, None, &[], &mut found);
     }
-    found.sort_by_key(|(g, layer, n, _)| (layer.is_none(), *g, n.rect[1], n.rect[0]));
+    found.sort_by_key(|(g, layer, n, ..)| (layer.is_none(), *g, n.rect[1], n.rect[0]));
     let truncated = found.len() > MAX_ELEMENTS;
     let table = found
         .into_iter()
         .take(MAX_ELEMENTS)
         .enumerate()
-        .map(|(i, (_, layer, n, dialog))| AxElement {
+        .map(|(i, (_, layer, n, dialog, items))| AxElement {
+            items, window:n.window,
             n: Some(i as u32 + 1),
             role: n.role.clone(),
             title: n.title.clone(),
@@ -464,6 +476,20 @@ mod tests {
             rect,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn numbered_identity_includes_enclosing_items_and_window() {
+        let build = |number: &str, window:i64| {
+            let mut row = node("row",number, APP,[1,1,90,30]);
+            let mut button = node("button","Details", APP,[10,10,50,20]);
+            button.window = Some(window);
+            row.children.push(button);
+            element_table(&[row],APP,[120,100]).0.into_iter().find(|e| e.role=="button").unwrap()
+        };
+        assert_ne!(build("ST1",1),build("ST2",1));
+        assert_ne!(build("ST1",1),build("ST1",2));
+        assert_eq!(build("ST1",1),build("ST1",1));
     }
 
     #[test]

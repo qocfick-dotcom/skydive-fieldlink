@@ -767,7 +767,7 @@ impl<T: Transport> Client<T> {
         let tree = self.b.ax.tree(target, m.region, m.frame)?;
         let (now, _) = privacy::element_table(&tree, target, m.frame);
         let same = |e: &AxElement| {
-            e.role == el.role
+            e.role == el.role && e.window == el.window
                 && (
                     e.title.as_ref(),
                     e.label.as_ref(),
@@ -784,7 +784,12 @@ impl<T: Transport> Client<T> {
                 && (e.w - el.w).abs() <= 1
                 && (e.h - el.h).abs() <= 1
         };
-        let current = now.into_iter().find(same).ok_or("stale_target")?;
+        let mut matches = now.into_iter().filter(same);
+        let current = matches.next().ok_or("stale_target")?;
+        if matches.next().is_some() || current.items != el.items || current.layer != el.layer ||
+            (matches!(el.role.as_str(), "checkbox" | "radio" | "tab" | "combobox") && current.value != el.value) {
+            return Err("stale_target: ambiguous or changed enclosing item".into());
+        }
         let action = match line {
             Line::PressElement { .. } => AxAction::Press,
             Line::FocusElement { .. } => AxAction::Focus,

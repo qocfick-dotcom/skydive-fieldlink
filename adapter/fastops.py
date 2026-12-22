@@ -32,6 +32,15 @@ def binding(app,pid=None,project=None,software=None):
     if len(candidates)!=1:raise ValueError('Use freefall_bind_editor with the exact TIA PID and project. No action sent.')
     return candidates[0]
 
+def exact_condition(table,kind,query,role):
+    if table.truncated or not table.elements:return False
+    matches=[e for e in table.elements.values() if (not role or element_role(e)==role)
+             and query==element_name(e).casefold()]
+    if kind=='absent':return not matches
+    if len(matches)!=1:return False
+    e=matches[0]
+    return kind=='visible' or (kind=='enabled' and e.get('enabled',True) is True and not e.get('disabled'))
+
 def register(server,bridge):
     @server.tool()
     async def freefall_bind_editor(software:Literal['tia','ino','ebpro'],project_path:str,pid:int,
@@ -59,6 +68,7 @@ def register(server,bridge):
                     except ValueError as exc:
                         if 'No fresh private frame' in str(exc):continue
                         raise
+                    bridge.check_plan()
                     seq=frame.seq
                     if kind=='focus':
                         e=owner.focus_info()['focus'] or {}
@@ -67,7 +77,7 @@ def register(server,bridge):
                         from winread import menu_focus
                         if not owner.binding or owner.binding[0]!='tia':raise ValueError('Expected a TIA editor')
                         r=await menu_focus(owner.binding[2])
-                        ok=r.get('focused') and query in r['control']['name'].casefold()
+                        ok=r.get('focused') and query==r['control']['name'].casefold()
                     elif kind=='tree_focus':
                         from winread import tree_focus,window_focus
                         if not owner.binding or owner.binding[0]!='tia':raise ValueError('Expected a TIA editor')
@@ -79,20 +89,16 @@ def register(server,bridge):
                             ok=r.get('focused') and r['control']['name'].casefold()==query and not window_focus(ident)['menu_count']
                     elif kind=='title':
                         if not owner.binding:raise ValueError('Bind an editor to check its caption')
-                        ok=query in gui.GetWindowText(owner.binding[2][0]).casefold()
+                        ok=query==gui.GetWindowText(owner.binding[2][0]).casefold()
                     elif kind in ('menu_open','menu_closed'):
                         menu=[e for e in table.elements.values() if element_role(e)=='menuitem']
                         known=owner.focus_info().get('menu_visible') if owner.binding and owner.binding[0]=='tia' else None
-                        ok=(bool(menu) and known is not False and any(query in element_name(e).casefold() for e in menu)
+                        ok=(bool(menu) and known is not False and any(not query or query==element_name(e).casefold() for e in menu)
                                if kind=='menu_open' else not known and not menu and not table.truncated and bool(table.elements))
                     elif kind=='change':
                         ok=after is not None and table.table!=after
                     else:
-                        matches=[e for e in table.elements.values() if (not role or element_role(e)==role)
-                          and any(query in str(v or '').casefold() for v in (element_name(e),e.get('id'),e.get('value')))]
-                        ok=bool(matches)
-                        if kind=='absent':ok=not table.truncated and not matches and bool(table.elements)
-                        elif kind=='enabled':ok=any(e.get('enabled',True) and not e.get('disabled') for e in matches)
+                        ok=exact_condition(table,kind,query,role)
                     if ok:
                         # Use this matching frame, never issue a second action to force a change.
                         shot=await bridge.snapshot(150,matched=(frame,table))
@@ -107,7 +113,7 @@ def register(server,bridge):
     @server.tool()
     async def freefall_wait_for(target:str,condition:Literal['visible','enabled','absent','focus','tree_focus','menu_focus','title','change','menu_open','menu_closed']='visible',
             role:str='',timeout_ms:int=3500)->dict:
-        """Wait for one named control (substring), title, exact focus, TIA tree_focus (row label) or menu_focus (resource id substring), or changed controls in the current private window. Returns fresh controls without acting. No input or retry."""
+        """Wait for one unique control (exact name), title, exact focus, TIA tree_focus (row label) or menu_focus (resource id substring), or changed controls in the current private window. Returns fresh controls without acting. No input or retry."""
         async with bridge.lock:
             before=bridge.ticket[1] if bridge.ticket else None
             if condition=='change' and before is None:raise ValueError('Obtain a baseline snapshot first')
@@ -119,10 +125,28 @@ def register(server,bridge):
         """One authorized Freefall input and one condition wait in the same tool call. For a context menu use menu_open/menu_closed and empty target. No macros, no replay. 'verified' applies to the UI condition only. Supply current snapshot, no device/transfer actions."""
         if condition not in ('change','menu_open','menu_closed') and not target.strip():raise ValueError('Supply the expected UI condition first')
         owner=bridge.active()
+        if bridge.plan:
+            return await perform_step(owner,app,snapshot,line,target,condition,role,timeout_ms)
+        from takeover_guard import Lease
+        with Lease(owner.binding[1] if owner.binding else None) as lease:
+            bridge.plan=(asyncio.current_task(),owner,lease)
+            try:
+                return await perform_step(owner,app,snapshot,line,target,condition,role,timeout_ms)
+            finally:
+                bridge.plan=None
+
+    async def perform_step(owner,app,snapshot,line,target,condition,role,timeout_ms):
         if not bridge.ticket or bridge.ticket[0]!=snapshot:raise ValueError('Stale snapshot')
         if condition in ('tree_focus','menu_focus') and (not owner.binding or owner.binding[0]!='tia'):
             raise ValueError('Bind TIA before a TIA-specific step')
         origin=bridge.ticket[1]
+        if condition in ('visible','absent','enabled'):
+            _,pre=await owner.current(bridge.after)
+            if pre.table!=origin or pre.truncated or not pre.elements:
+                raise ValueError('Incomplete or stale initial condition')
+            if exact_condition(pre,condition,target.casefold(),role):
+                return dict(outcome='already_satisfied',verified=False,input_attempted=False,
+                            next_step='Condition predates action. No input sent.')
         ack=await bridge.execute(app,snapshot,line)
         if ack.get('outcome')!='acknowledged':return ack
         async with bridge.lock:

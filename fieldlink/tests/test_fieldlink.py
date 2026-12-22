@@ -91,9 +91,17 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(live())
             self.assertEqual(target, "home")
             record["captured"] = common.ms()
+            record["capture_stage"] = "verified"
             return data
 
-        with patch.object(relay, "HOME", self.root), patch.object(hmi, "capture_offline", preview):
+        # Stand in for the model's validated tool selection, never start a real client.
+        with (patch.object(relay, "HOME", self.root), patch.object(hmi, "capture_offline", preview),
+              patch.object(hmi, "station", return_value="Demo"),
+              patch.object(hmi, "bound", return_value=True),
+              patch.object(desk.field, "station", return_value={"station":"Demo"}),
+              patch.object(desk.field.agent, "invoke", AsyncMock(return_value=(
+                  "fieldlink_hmi", {"station":"Demo", "page":"home"}))),
+              patch.object(desk.field.agent, "settle", AsyncMock())):
             await desk.handle(qq, self.msg, common.ms())
             self.assertIsNone(desk.job)
             desk.local_grant()

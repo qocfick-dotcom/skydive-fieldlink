@@ -11,7 +11,7 @@ from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.server import Settings
-from mcp.types import ImageContent, TextContent
+from mcp.types import ImageContent, TextContent, ToolAnnotations
 from starlette.responses import Response
 from pydantic import BaseModel, Field
 
@@ -133,7 +133,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, instructions=
         lifespan=None if http else lifespan,
     )
 
-    @m.tool()
+    @m.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
     async def freefall_observe():
         """Return the latest JPEG, frame sequence, mode, label and task states."""
         data = await bridge.call("observe")
@@ -154,7 +154,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, instructions=
         without the app). Poll freefall_task_status with task_id. Drive needs explicit app consent."""
         return await bridge.call("run_task", text=text, mode=mode, provider=provider, decider=decider)
 
-    @m.tool()
+    @m.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
     async def freefall_task_status(id: int) -> dict:
         """Look up one task by the numeric task_id freefall_run_task returned, as `id`: its state,
         notes and outcome ("needs_input" when it ended on a question for the user,
@@ -164,7 +164,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False, instructions=
         for another task."""
         return await bridge.call("task_status", id=id)
 
-    @m.tool()
+    @m.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
     async def freefall_tasks() -> list[dict]:
         """List this session's active, queued, done and stopped tasks. Each has `outcome`:
         "needs_input" (done on a question for the user: bring it back to them), "completed",

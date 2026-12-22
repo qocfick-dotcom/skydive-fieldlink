@@ -4,9 +4,9 @@ from typing import Literal
 import asyncio,os,time,sys,json,subprocess
 import win32gui as gui,win32process,win32api,ctypes
 from engineering import _identity,_launch_path,EXT
-base=Path(__file__).resolve().parents[1]
-app=Path(os.environ.get('FF_WINAPP_EXE',base/'tools/winapp.exe'))
-python=Path(os.environ.get('FF_UIA_PYTHON',base/'.venv-uia/Scripts/python.exe'))
+base=Path(os.environ['LOCALAPPDATA'])/'Programs/Codex-Engineering'
+app=base/'winapp-0.8.0/winapp.exe'
+python=base/'wmcp-0.9.1/Scripts/python.exe'
 guard=asyncio.Lock()
 worker=None
 flags=subprocess.CREATE_NO_WINDOW
@@ -96,8 +96,6 @@ def panel(h,pid,key,scope):
     return result[0]
 
 async def cli(args):
-    if not app.is_absolute() or not app.is_file():
-        raise ValueError('Set FF_WINAPP_EXE to the full path of Microsoft WinApp CLI or focus the editor manually.')
     p=await asyncio.create_subprocess_exec(str(app),*args,'--json',stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,stdin=subprocess.DEVNULL,creationflags=flags,env=env)
     try:
@@ -119,8 +117,6 @@ async def _ask_worker(target,pid,q,queries,keyboard,tree_focus,menu_focus):
     global worker
     warm=worker is not None and worker.returncode is None
     if not warm:
-        if not python.is_absolute() or not python.is_file():
-            raise ValueError('Install requirements-uia.txt in .venv-uia or set FF_UIA_PYTHON to its Python interpreter.')
         worker=await asyncio.create_subprocess_exec(str(python),'-I','-B','-X','utf8',str(Path(__file__).with_name('winworker.py')),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=flags,env=env,limit=3<<20)
     try:
@@ -244,9 +240,14 @@ def register(server):
     @server.tool()
     async def winapp_focus_editor(software:Literal['tia','ino','ebpro'],project_path:str,pid:int,fit:bool=False)->dict:
         """Bring the verified open editor to foreground only for an authorized view action. Use fit=True to maximize only when controls extend beyond the working area. No input to controls. If unverified read status, do not retry."""
+        from takeover_guard import Lease
         async with guard:
+            with Lease(project_path,pid) as lease:
+                return await focus_verified(software,project_path,pid,fit,lease)
+
+    async def focus_verified(software,project_path,pid,fit,lease):
             if 'lite_prepare' in globals():
-                if software!='tia' or fit:raise ValueError('FieldLink authorizes TIA focus only')
+                if software!='tia' or fit:raise ValueError('Lite authorizes TIA focus only')
                 tick=await lite_prepare(project_path,pid,None)
                 if win32api.GetLastInputInfo()!=tick:raise ValueError('user input')
             current=verify(software,project_path,pid,allow_iconic=True)
@@ -254,6 +255,7 @@ def register(server):
             attempted=gui.GetForegroundWindow()!=h
             error=None
             if 'lite_prepare' in globals() and win32api.GetLastInputInfo()!=tick:raise ValueError('user input')
+            lease.check()
             if attempted:
                 try:await cli(['ui','focus','-w',str(h)])
                 except Exception as e:error=str(e)[:160]
@@ -268,6 +270,7 @@ def register(server):
                 l,t,r,b=gui.GetWindowRect(h)
                 x,y,x2,y2=win32api.GetMonitorInfo(win32api.MonitorFromWindow(h,2))['Work']
                 if l<x-8 or t<y-8 or r>x2+8 or b>y2+8:
+                    lease.check()
                     ctypes.windll.user32.ShowWindowAsync(ctypes.c_void_p(h),3)
                     resized=True
                     until=time.monotonic()+1.2

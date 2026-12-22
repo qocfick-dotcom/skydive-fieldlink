@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 266" width="1080" height="266" role="img" aria-labelledby="title desc">
+  <title id="title">Skydive FieldLink R10 实机记录</title>
+  <desc id="desc">QQ 端核对三个程序用时 4.15 秒，跨软件条件查询用时 8.06 秒。另一次四窗口执行中五步回读全部核实。</desc>
+  <rect width="1080" height="266" rx="18" fill="#0c1a29"/>
+  <g font-family="Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+    <circle cx="40" cy="35" r="6" fill="#57e4bd"/>
+    <text x="61" y="41" font-size="17" font-weight="600" letter-spacing="2.4" fill="#d4e3ef">SKYDIVE  /  FIELDLINK    R10</text>
+    <text x="1041" y="41" text-anchor="end" font-size="17" fill="#abc4d9" letter-spacing="1">WINDOWS   ·   QQ   ·   CODEX</text>
+    <path d="M34 62H1046 M360 87V230 M716 87V230" stroke="#2c4153" stroke-width="1.5"/>
+    <g font-size="25" font-weight="600" fill="#f3f9ff">
+      <text x="36" y="109">三个程序逐一核对</text>
+      <text x="395" y="109">跨软件按结果选分支</text>
+      <text x="752" y="109">四窗口连续核验</text>
+    </g>
+    <g font-size="68" font-weight="700" font-family="Segoe UI, Arial, sans-serif">
+      <text x="32" y="185" fill="#5ce2c1">4.15<tspan font-size="34"> s</tspan></text>
+      <text x="391" y="185" fill="#81caff">8.06<tspan font-size="34"> s</tspan></text>
+      <text x="749" y="185" fill="#ffc779">5<tspan font-size="51"> / 5</tspan></text>
+    </g>
+    <g font-size="20" fill="#b6ccdc">
+      <text x="36" y="226">QQ 收件到接口回执</text>
+      <text x="395" y="226">含模型判断与 QQ 回传</text>
+      <text x="752" y="226">逐步回读 · 含中文输入</text>
+    </g>
+  </g>
+</svg>

@@ -7,6 +7,51 @@ from transfers import validate_image
 
 class Unavailable(Exception):pass
 
+# Only a browser process may survive a request. No retained cookies, pages,
+# HMI connections, screen data or PLC sessions.
+class Renderer:
+    def __init__(self):
+        self.driver=self.browser=None
+        self.lock=asyncio.Lock()
+    async def get(self):
+        async with self.lock:
+            if self.browser and self.browser.is_connected():return self.browser
+            from playwright.async_api import async_playwright
+            if self.driver is None:self.driver=await async_playwright().start()
+            self.browser=await self.driver.chromium.launch(channel='msedge',headless=True,
+                args=['--disable-background-networking'],timeout=12000)
+            return self.browser
+    async def close(self):
+        async with self.lock:
+            if self.browser:
+                with contextlib.suppress(Exception):await self.browser.close()
+            if self.driver:
+                with contextlib.suppress(Exception):await self.driver.stop()
+            self.driver=self.browser=None
+
+renderer=None
+
+@contextlib.contextmanager
+def exclusive():
+    import win32con,win32file
+    try:
+        handle=win32file.CreateFile(str(HOME/'hmi.lock'),win32con.GENERIC_WRITE,0,None,
+                win32con.OPEN_ALWAYS,win32con.FILE_ATTRIBUTE_NORMAL,None)
+    except Exception as exc:
+        raise Unavailable('HMI 采集通道忙或锁不可用。本条未执行。') from exc
+    try:yield
+    finally:handle.Close()
+
+def station():
+    spec=json.loads((HOME/'hmi.json').read_text('utf-8-sig'))
+    return spec['scope']
+
+def bound(root):
+    try:
+        settings(root)
+        return True
+    except (OSError,ValueError,KeyError,TypeError,Unavailable):return False
+
 def intent(text):
     s=re.sub(r'[\s，,。！!]+','',text).lower()
     return s in ('hmi报警页截图','hmi实时报警页截图','截图当前hmi报警页面给我')
@@ -93,12 +138,12 @@ async def source(client,spec,record):
         if plc.get('error'):record['link']['fault']=fault_reason(plc['error'])
     return x
 
-async def health(client,spec,live,record,baseline=None):
-    for _ in range(45 if baseline is None else 12):
+async def health(client,spec,temporary,live,record,baseline=None):
+    for _ in range(45 if temporary and baseline is None else 12):
         if not live():raise Unavailable('授权已结束。')
         x=await source(client,spec,record)
         mode=x.get('mode')
-        if mode!='s7-readonly' or x.get('liveDriver') is not True:
+        if mode not in ('s7-readonly','s7') or not x.get('liveDriver') or (temporary and mode!='s7-readonly'):
             raise Unavailable('当前 HMI 处于待机或模拟模式，未切换现场数据源。')
         plc=x.get('plc')
         try:ready=check_link(plc,spec,mode)
@@ -149,7 +194,11 @@ async def brief(browser,png,view):
                 AMBER='amber' if view['soft'] else '',TIME=now.strftime('%H:%M:%S'),DATE=now.strftime('%Y.%m.%d'),
                 ROWS=lines,LABEL='只读采集　·　点开看大图',IMAGE=base64.b64encode(png).decode('ascii'))
     markup=re.sub(r'__([A-Z]+)__',lambda m:str(values[m[1]]),markup)
-    report=await browser.new_page(viewport={'width':1920,'height':2400},java_script_enabled=False)
+    context=await browser.new_context(viewport={'width':1920,'height':2400},java_script_enabled=False)
+    try:return await draw_card(await context.new_page(),markup)
+    finally:await context.close()
+
+async def draw_card(report,markup):
     await report.set_content(markup,wait_until='load',timeout=3500)
     if not await report.locator('img').evaluate('el => el.naturalWidth===1920 && el.naturalHeight===1080'):raise ValueError('invalid capture')
     data=await report.locator('#card').screenshot(timeout=3500)
@@ -158,11 +207,13 @@ async def brief(browser,png,view):
 
 @contextlib.asynccontextmanager
 async def viewer(origin):
-    from playwright.async_api import async_playwright
-    async with async_playwright() as pw:
-        browser=await pw.chromium.launch(channel='msedge',headless=True,args=['--disable-background-networking'])
+    shared=renderer
+    engine=shared or Renderer()
+    try:
+        browser=await engine.get()
+        context=await browser.new_context(viewport={'width':1920,'height':1080},device_scale_factor=1,service_workers='block')
         try:
-            page=await browser.new_page(viewport={'width':1920,'height':1080},device_scale_factor=1,service_workers='block')
+            page=await context.new_page()
             page.set_default_timeout(6500)
             async def resources(route):
                 req=route.request
@@ -174,7 +225,9 @@ async def viewer(origin):
                 if ws.url=='ws'+origin[4:]+'/plc':ws.connect_to_server()
             await page.route_web_socket('**/*',read_socket)
             yield browser,page
-        finally:await browser.close()
+        finally:await context.close()
+    finally:
+        if not shared:await engine.close()
 
 async def render(origin,spec,mode,baseline,live):
     async with viewer(origin) as (browser,page):
@@ -195,6 +248,10 @@ async def render(origin,spec,mode,baseline,live):
         return png,before,report
 
 async def capture(root,live,show,record):
+    with exclusive():return await _capture(root,live,show,record)
+
+async def _capture(root,live,show,record):
+    if not live():raise Unavailable('授权已结束。')
     record.update(capture_stage='project',page='alarms')
     folder,spec=settings(root)
     show('stage','核对 HMI 数据源')
@@ -202,12 +259,12 @@ async def capture(root,live,show,record):
         origin='http://127.0.0.1:'+str(port)
         async with httpx.AsyncClient(base_url=origin,trust_env=False,follow_redirects=False,timeout=2) as c:
             record['capture_stage']='source'
-            mode,a=await health(c,spec,live,record)
+            mode,a=await health(c,spec,True,live,record)
             record['capture_stage']='render'
             show('stage','核对报警页和实时读数')
             png,v,report=await render(origin,spec,mode,a,live)
             record['capture_stage']='verify'
-            current,b=await health(c,spec,live,record,v['link'])
+            current,b=await health(c,spec,False,live,record,v['link'])
             if current!=mode or owner(port,folder,pid)!=pid or not live():raise Unavailable('采集期间服务或授权发生变化。')
             record.update(captured=v['at'],hard=v['hard'],soft=v['soft'],stops=v['stops'],
                           reads=[a['reads'],v['link']['reads'],b['reads']],sha256=hashlib.sha256(png).hexdigest())
@@ -232,6 +289,10 @@ STANDBY_PAGE="""target => {
 }"""
 
 async def capture_offline(root,live,show,record,target):
+    with exclusive():return await _capture_offline(root,live,show,record,target)
+
+async def _capture_offline(root,live,show,record,target):
+    if not live():raise Unavailable('授权已结束。')
     if target not in ('home','alarms'):raise Unavailable('不支持该离线页面。')
     record.update(capture_stage='project',page=target)
     folder,spec=settings(root)
@@ -240,7 +301,7 @@ async def capture_offline(root,live,show,record,target):
         origin='http://127.0.0.1:'+str(port)
         async with httpx.AsyncClient(base_url=origin,trust_env=False,follow_redirects=False,timeout=2) as c:
             async def verify():
-                if not live() or owner(port,folder,pid)!=pid:raise Unavailable('服务或授权已变。')
+                if not live() or owner(port,folder,pid)!=pid:raise Unavailable('临时服务或授权已变。')
                 x=await source(c,spec,record)
                 if x['mode']!='s7-standby' or x.get('liveDriver') is not False:
                     raise Unavailable('未核实待机模式，已停止截图。')

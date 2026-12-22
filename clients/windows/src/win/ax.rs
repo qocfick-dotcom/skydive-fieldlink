@@ -132,6 +132,121 @@ impl uia::Cached for CachedElement<'_> {
     }
 }
 
+/// A cached property of a pattern; None when the element does not have it.
+/// Without the flag Windows answers with a default, which reads as "off".
+unsafe fn cached_state<T: for<'a> TryFrom<&'a windows::Win32::System::Variant::VARIANT>>(
+    e: &IUIAutomationElement,
+    id: i32,
+) -> Option<T> {
+    // SAFETY: a cached read on an element from this thread's UIA client.
+    unsafe { e.GetCachedPropertyValueEx(UIA_PROPERTY_ID(id), true) }
+        .ok()
+        .and_then(|v| T::try_from(&v).ok())
+}
+/// Bound confirmation time for a posted Windows Forms click.
+const CLICK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Presses a Windows Forms button with a posted click; None for anything else.
+/// Such a button answers UI Automation only when its click code is over. If that
+/// shows a dialog, the call waits for the dialog to close and UI Automation reads
+/// nothing of the app until then. The same click as a message leaves both free.
+/// A button that is off, or behind the dialog of its own window, is left to UI
+/// Automation, which refuses it; the message would press it.
+/// An error that says "click sent" must not lead to a second press: the brain
+/// stops the task at it.
+fn click_forms_button(live: &IUIAutomationElement, target: TargetBinding, expected: isize) -> Option<Result<(), String>> {
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BM_CLICK, GA_ROOT, GetAncestor, GetClassNameW, IsWindow, PostMessageW, SMTO_NORMAL, SendMessageTimeoutW,
+        WM_NULL,
+    };
+    // SAFETY: a property read on a live element, a class name into our buffer,
+    // and messages without pointers to the element's own window.
+    unsafe {
+        let hwnd = live.CurrentNativeWindowHandle().ok().filter(|h| !h.is_invalid())?;
+        let root = GetAncestor(hwnd, GA_ROOT);
+        if root.0 as isize != expected || probe::owner_of(hwnd).0 != target.pid
+            || probe::start_time(target.pid) != Some(target.start_time) {
+            return Some(Err("stale_target".into()));
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]).to_ascii_lowercase();
+        let on = IsWindowEnabled(hwnd).as_bool() && IsWindowEnabled(GetAncestor(hwnd, GA_ROOT)).as_bool();
+        if !class.starts_with("windowsforms10.button.") || !on {
+            return None;
+        }
+        if let Err(e) = PostMessageW(Some(hwnd), BM_CLICK, WPARAM(0), LPARAM(0)) {
+            return Some(Err(err("act")(e)));
+        }
+        // Until the app answers again, so the next picture shows what a slow
+        // click did; an open dialog answers at once. Twice, because an app that
+        // was busy answers the first before it gets to the click. No answer from
+        // a button that is gone is fine: the click closed its window.
+        let end = Instant::now() + CLICK_WAIT;
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(30));
+            let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+            if SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, left.max(1), None).0 == 0 {
+                if IsWindow(Some(hwnd)).as_bool() {
+                    let s = CLICK_WAIT.as_secs();
+                    return Some(Err(format!(
+                        "click sent, effect unknown: the app has not answered for {s} seconds"
+                    )));
+                }
+                break;
+            }
+        }
+        Some(Ok(()))
+    }
+}
+
+fn classic_combo(live:&IUIAutomationElement,target:TargetBinding,before:&str,text:&str)->Result<(),String> {
+    use windows::Win32::Foundation::{LPARAM,WPARAM};
+    use windows::Win32::UI::Controls::{GetComboBoxInfo,COMBOBOXINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, GetParent, SendMessageTimeoutW,
+        SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH, IsWindowVisible
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let suffix=text.strip_prefix(before).ok_or("combo: append only")?;
+    // SAFETY: standard marshalled control messages on the unique child of the bound combo.
+    unsafe {
+        let parent=live.CurrentNativeWindowHandle().map_err(err("combo"))?;
+        let mut info=COMBOBOXINFO {cbSize: size_of::<COMBOBOXINFO>() as u32,..Default::default()};
+        GetComboBoxInfo(parent,&mut info).map_err(err("combo child"))?;
+        let h=info.hwndItem;
+        let check=|| !h.is_invalid() && GetParent(h).ok()==Some(parent)
+            && probe::owner_of(h).0==target.pid && probe::start_time(target.pid)==Some(target.start_time)
+            && probe::within_editor_scope(h,target.pid) && probe::class_name(h).eq_ignore_ascii_case("Edit")
+            && GetWindowLongPtrW(h,GWL_STYLE)&0x820==0 && IsWindowEnabled(h).as_bool() && IsWindowVisible(h).as_bool();
+        let send=|msg,wp,lp| {
+            let mut out=0;
+            if !check() || SendMessageTimeoutW(h,msg,WPARAM(wp),LPARAM(lp),SMTO_ABORTIFHUNG,350,Some(&mut out)).0==0 {
+                return Err("type_unverified: combo no longer available");
+            }
+            Ok(out)
+        };
+        let read=|| -> Result<String,String> {
+            let n=send(WM_GETTEXTLENGTH,0,0)?;
+            if n>4096 {return Err("combo: oversized value".into());}
+            let mut buf=vec![0u16;n+1];
+            let len=send(WM_GETTEXT,n+1,buf.as_mut_ptr() as isize)?;
+            Ok(String::from_utf16_lossy(&buf[..len.min(n)]))
+        };
+        if read()?!=before {return Err("stale_target".into());}
+        let end=before.encode_utf16().count();
+        let units:Vec<_>=suffix.encode_utf16().chain([0]).collect();
+        send(0xb1,end,end as isize)?;
+        send(0xc2,1,units.as_ptr() as isize)?;
+        if read()?!=text {return Err("type_unverified: combo did not accept text".into());}
+    }
+    Ok(())
+}
+
 pub struct WinAx {
     /// Background mode (#747): focus-stealing UIA actions are refused.
     background: bool,
@@ -166,7 +281,7 @@ impl WinAx {
             for id in property::CACHED {
                 cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("cache property"))?;
             }
-            for id in property::DIALOG {
+            for id in property::DIALOG.into_iter().chain(property::STATE) {
                 // An older system refuses IsDialog: the others still tell a dialog.
                 let _ = cache.AddProperty(UIA_PROPERTY_ID(id));
             }
@@ -188,7 +303,7 @@ impl WinAx {
     }
 
     /// One cached element to the pure struct; its value read only when allowed.
-    fn read(&mut self, e: &CachedElement, under_password: bool) -> UiaElement {
+    fn read(&mut self, e: &CachedElement, under_password: bool, top_window:isize) -> UiaElement {
         let (is_password, rect) = (uia::Cached::is_password(e), uia::Cached::rect(e));
         let e = &e.0;
         if self.permit.wanted().is_err() {return UiaElement::default();}
@@ -207,6 +322,10 @@ impl WinAx {
                 class_name: e.CachedClassName().map(|s| s.to_string()).unwrap_or_default(),
                 is_dialog: cached_bool(e, property::IS_DIALOG),
                 is_modal: cached_bool(e, property::WINDOW_IS_MODAL),
+                top_window,
+                toggle: cached_state(e, property::TOGGLE_STATE),
+                selected: cached_state(e, property::IS_SELECTED),
+
                 // Screen rect for now; mapped to frame pixels by `tree`.
                 rect,
                 ..Default::default()
@@ -330,7 +449,7 @@ impl Accessibility for WinAx {
                     Err(_) => continue, // closed between the list and the read
                 };
                 self.permit.wanted()?;
-                let mut read = |e: &CachedElement, under_password| self.read(e, under_password);
+                let mut read = |e: &CachedElement, under_password| self.read(e, under_password, hwnd);
                 if let Some(mut e) = uia::read_subtree(&CachedElement(root, walk.as_ref()), false, 0, None, &mut budget, &mut read) {
                 // For uia::layer: a popup menu is a top-level window of its own,
                 // and a dialog of another window has that window as its owner.
@@ -387,7 +506,31 @@ impl Accessibility for WinAx {
         let act = uia::plan_act(&e, action, current.as_deref(), self.background)?;
         // The user may have stopped while the reads above waited for the app.
         self.check_live(&live, target)?;
+        // A recycled native element must still belong to the same root.
+        if let Ok(h) = unsafe { live.CurrentNativeWindowHandle() } && !h.is_invalid() {
+            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
+            if unsafe { GetAncestor(h,GA_ROOT) }.0 as isize != e.top_window
+                || probe::owner_of(h).0 != target.pid {
+                return Err("stale_target: native root changed".into());
+            }
+        }
         self.permit.take()?;
+        if matches!(act, UiaAct::Invoke | UiaAct::DefaultAction)
+            && e.class_name.to_ascii_lowercase().starts_with("windowsforms10.button.")
+            && let Some(clicked) = click_forms_button(&live, target, e.top_window) {
+            return clicked.map(|()| act.via());
+        }
+        // #2842. A classic editable combo may silently ignore ValuePattern.
+        // Append through the actual Edit so its parent receives CBN_EDITCHANGE.
+        // No second delivery on failure. Confirm both child and parent values.
+        let mut delivered=false;
+        if let UiaAct::SetValue(text) = &act
+            && e.control_type == uia::control::COMBO_BOX
+            && e.class_name.eq_ignore_ascii_case("combobox") {
+            let before=current.as_deref().ok_or("combo: missing value")?;
+            classic_combo(&live,target,before,text)?;
+            delivered=true;
+        }
         // SAFETY: pattern calls on a live element of the bound target.
         unsafe {
             match &act {
@@ -407,6 +550,7 @@ impl Accessibility for WinAx {
                     .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
                     .and_then(|p| p.DoDefaultAction()),
                 UiaAct::Focus => live.SetFocus(),
+                UiaAct::SetValue(_) if delivered => Ok(()),
                 UiaAct::SetValue(v) => live
                     .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                     .and_then(|p| p.SetValue(&BSTR::from(v.as_str()))),

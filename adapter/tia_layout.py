@@ -152,6 +152,65 @@ def tree_target(rows,project,plc,target):
     return one(((idx,path) for idx,path in rows if path[-1]==target and
                 in_plc(path,project,plc)),target)
 
+TAG_FOLDERS=('PLC 变量','PLC变量','PLC tags','PLC-Variablen')
+def tag_name(label):
+    # TIA V20 decorates PLC tag tables with their current row count.
+    return re.sub(r'[\s\u00a0]*\[[0-9]{1,8}\]\Z','',label)
+
+def tag_target(rows,project,plc,target):
+    return one(((idx,path) for idx,path in rows if len(path)>=4 and
+                path[2] in TAG_FOLDERS and in_plc(path,project,plc) and
+                tag_name(path[-1])==target),target)
+
+
+NETWORK_CAPTION='Siemens.Simatic.Hwcn.Application:Siemens.Simatic.HwConfiguration.Application.UserInterface.Basics.Common.Resources:EditorCaption'
+
+
+def network_page(parts):
+    editors=[h for h,v in parts.items() if v[1].endswith('.HwConfiguration.Application.MainEditor')]
+    pages=[h for h,v in parts.items() if v[1].endswith('.HwConfiguration.Application.NetEditorPage')]
+    if len(editors)==len(pages)==1 and gui.IsChild(editors[0],pages[0]):
+        return pages[0]
+
+
+def network_summary(parts,plc):
+    """Cross-check the current network canvas against the visible overview. No Openness rescan."""
+    page=network_page(parts)
+    if not page:raise ValueError('No active network page')
+    _,canvas=named(parts,page,'Net')
+    devices={};subnets=[]
+    for obj in children(canvas):
+        name=obj.accName[0] or ''
+        if not name.startswith(('Device_{','SubnetGraph_{')):continue
+        kind=name.split('_',1)[0]
+        description=obj.accDescription[0] or ''
+        if not description.startswith('#AD.HWCN:'+kind+';'):raise ValueError('Ambiguous network object')
+        fields=dict(re.findall(r';\s*(\w+)=([^;]+)',description))
+        label=fields.get('InstanceName','')
+        if not re.fullmatch(r'[\w ./()+\-]{1,80}',label):raise ValueError('Invalid network name')
+        if kind=='SubnetGraph':
+            subnets.append(label)
+        else:
+            if label in devices:raise ValueError('Duplicate device')
+            devices[label]=fields.get('DisplayedTypeName','')
+    if plc not in devices or len(subnets)!=len(set(subnets)):raise ValueError('Unverified network')
+    overview=pane(parts,': NetOverviewTable')
+    if not gui.IsChild(page,overview):raise ValueError('Wrong network overview')
+    host,_=named(parts,overview,'ViewID_Siemens.Simatic.HwConfiguration.NetViewTableId')
+    grid=one((acc(h) for h,v in parts.items() if v[0]==host and v[2][3]-v[2][1]>40),'network overview')
+    if grid.accName[0]!='Grid-Control':raise ValueError('Unexpected network grid')
+    count,stride=shape(grid)
+    if count>512:raise ValueError('Network overview too large')
+    col=field(grid,stride,'HierarchyLabel')
+    labels=[]
+    for i in range(1,count+1):
+        m=CELL.fullmatch(grid.accValue[i*stride+col] or '')
+        if not m:raise ValueError('Incomplete overview')
+        if m[1]=='1':labels.append(m[2])
+    if len(labels)!=len(devices) or set(labels)!=set(devices) or shape(grid)!=(count,stride):
+        raise ValueError('Network diagram and device list disagree')
+    return dict(devices=labels,subnets=subnets,cpu=devices[plc])
+
 
 def member_row(o,member):
     count,stride=shape(o)
@@ -194,18 +253,22 @@ def reference(o,plc,source,member,target,number,access):
     return one(hits,'cross reference')
 
 
-def selection(parts):
+def scl_area(parts):
     parent=pane(parts,'.SCLEditorControlViewFrame')
     candidates=[]
     for c in under(parts,parent):
         x,y,r,b=parts[c][2]
         if b-y<100 or r-x<120:continue
         o=acc(c)
-        if o.accName[0]=='HostElement':candidates.append(o)
-    host=one(candidates,'SCL host')
+        if o.accName[0]=='HostElement':candidates.append((c,o))
+    handle,host=one(candidates,'SCL host')
     logic=host.accChild[1].QueryInterface(IA).accChild[1].QueryInterface(IA)
     if logic.accName[0]!='SectionLogicControl':raise ValueError('Unsupported SCL editor')
     area=one((c for c in children(logic) if c.accName[0]=='TextArea'),'code area')
+    return handle,host,area
+
+def selection(parts):
+    _,_,area=scl_area(parts)
     selected=area.accSelection
     if not selected:return None
     row=selected.QueryInterface(IA)

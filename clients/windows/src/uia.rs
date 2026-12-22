@@ -109,6 +109,13 @@ pub mod property {
     /// Cached too, each only when the system accepts it: they tell a dialog
     /// (`uia::is_dialog`), and an unknown one reads as "not a dialog".
     pub const DIALOG: [i32; 3] = [CLASS_NAME, WINDOW_IS_MODAL, IS_DIALOG];
+
+    /// TogglePattern.ToggleState.
+    pub const TOGGLE_STATE: i32 = 30086;
+    /// SelectionItemPattern.IsSelected.
+    pub const IS_SELECTED: i32 = 30079;
+    /// Cached too: whether a switch is on (`uia::state`).
+    pub const STATE: [i32; 2] = [TOGGLE_STATE, IS_SELECTED];
 }
 
 /// The window class of a classic Win32 dialog box (MessageBox, the common
@@ -123,6 +130,31 @@ pub fn is_dialog(e: &UiaElement) -> bool {
     e.is_dialog || e.is_modal || (e.control_type == control::WINDOW && e.class_name == DIALOG_CLASS)
 }
 
+/// Windows calls the arrow of a drop-down list "Open", and "Close" while the
+/// list is out: in a file dialog that makes three buttons "Open", and only the
+/// last one opens the file. Say whose arrow it is: "File name: list".
+pub fn name_list_arrow(e: &mut UiaElement) {
+    if e.control_type != control::COMBO_BOX {
+        return;
+    }
+    let whose = e.name.trim().trim_end_matches(':').trim_end();
+    let name = if whose.is_empty() {
+        "list".to_string()
+    } else {
+        format!("{whose}: list")
+    };
+    // A classic list, or the one of a program in Windows Forms. A button in the
+    // list of a web page, such as "Clear", keeps its name.
+    let class = e.class_name.to_ascii_lowercase();
+    let classic = matches!(class.as_str(), "combobox" | "comboboxex32") || class.contains(".combobox.");
+    let arrow = |c: &&mut UiaElement| {
+        c.control_type == control::BUTTON && (c.automation_id == "DropDown" || classic && c.automation_id.is_empty())
+    };
+    for c in e.children.iter_mut().filter(arrow) {
+        c.name.clone_from(&name);
+    }
+}
+
 /// Longest field value put in an element table.
 pub const MAX_VALUE_CHARS: usize = 200;
 
@@ -130,6 +162,25 @@ pub const MAX_VALUE_CHARS: usize = 200;
 /// boxes only, never a password field, never anything under one.
 pub fn reads_value(control_type: i32, is_password: bool, under_password: bool) -> bool {
     !is_password && !under_password && matches!(control_type, control::EDIT | control::COMBO_BOX)
+}
+
+/// Signs, not words: Live finds a control by its value too, and "Office" is not
+/// the switch that is "off", nor "Page 1" the tab that is "1".
+const ON: &str = "[✓]";
+const OFF: &str = "[ ]";
+const MIXED: &str = "[-]";
+
+/// What a checkbox, switch, radio button or tab shows by a mark, which is
+/// easily missed in a scaled-down picture: [`ON`], [`OFF`] or [`MIXED`]. A tab
+/// says it only when it is the open one. None: the element has no such state,
+/// or does not tell it.
+fn state(e: &UiaElement) -> Option<&'static str> {
+    match (e.control_type, e.toggle, e.selected) {
+        (_, Some(0), _) | (control::RADIO_BUTTON, None, Some(false)) => Some(OFF),
+        (_, Some(1), _) | (control::RADIO_BUTTON | control::TAB_ITEM, None, Some(true)) => Some(ON),
+        (_, Some(2), _) => Some(MIXED),
+        _ => None,
+    }
 }
 
 /// A field value as the table holds it: at most MAX_VALUE_CHARS characters.
@@ -153,6 +204,7 @@ pub struct Patterns {
 /// The UIA properties the backend caches for each element.
 #[derive(Debug, Clone, Default)]
 pub struct UiaElement {
+    pub top_window: isize,
     /// Index of the live IUIAutomationElement in the backend's store.
     pub handle: usize,
     pub patterns: Patterns,
@@ -162,6 +214,10 @@ pub struct UiaElement {
     pub help_text: String,
     /// ValuePattern.Value; never read for password fields.
     pub value: Option<String>,
+    /// TogglePattern.ToggleState: 0 off, 1 on, 2 in between. None: no toggle.
+    pub toggle: Option<i32>,
+    /// SelectionItemPattern.IsSelected. None: nothing to select.
+    pub selected: Option<bool>,
     pub is_enabled: bool,
     /// UIA_IsPasswordPropertyId.
     pub is_password: bool,
@@ -289,6 +345,7 @@ pub fn read_subtree<E: Cached>(
     }
     let mut out = read(e, under_password);
     out.children = children;
+    name_list_arrow(&mut out);
     Some(out)
 }
 
@@ -301,12 +358,17 @@ fn non_empty(s: &str) -> Option<String> {
 /// of any other process.
 pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode {
     AxNode {
+        window: (e.top_window != 0).then_some(e.top_window as i64),
         role: role(e.control_type).to_string(),
         title: non_empty(&e.name),
         label: non_empty(&e.help_text),
         placeholder: None,
         id: non_empty(&e.automation_id),
-        value: if e.is_password { None } else { e.value.clone() },
+        value: match &e.value {
+            _ if e.is_password => None,
+            Some(text) => Some(text.clone()),
+            None => state(e).map(Into::into),
+        },
         enabled: e.is_enabled,
         secure: e.is_password,
         owner: start_time(e.process_id).map(|start_time| TargetBinding {
@@ -364,7 +426,7 @@ pub fn locate<'a>(
             start_time,
         );
         let close = |a: i64, b: i64| (a - b).abs() <= 1;
-        if n.role == el.role
+        if n.role == el.role && n.window == el.window
             && (n.title.as_ref(), n.label.as_ref(), n.id.as_ref())
                 == (el.title.as_ref(), el.label.as_ref(), el.id.as_ref())
             && close(n.rect[0], el.x)
@@ -943,6 +1005,56 @@ mod tests {
     }
 
     #[test]
+    fn locate_stays_in_the_window_the_element_was_read_from() {
+        let (window, me) = fixture();
+        let start = |_: u32| Some(me.start_time);
+        // The same window layout twice, under two window handles.
+        fn read_from(e: &UiaElement, top_window: isize, handles: usize) -> UiaElement {
+            UiaElement {
+                handle: e.handle + handles,
+                top_window,
+                children: e.children.iter().map(|c| read_from(c, top_window, handles)).collect(),
+                ..e.clone()
+            }
+        }
+        let (a, b) = (read_from(&window, 0xA0, 0), read_from(&window, 0xB0, 100));
+        let (table, _) = element_table(&[to_ax(&a, &start)], me, [400, 300]);
+        let button = table.iter().find(|e| e.role == "button").unwrap();
+        assert_eq!(button.window, Some(0xA0));
+        let found = |roots: &[UiaElement]| locate(roots, button, &start, me).map(|e| e.handle);
+        let own = found(std::slice::from_ref(&a));
+        assert!(own.is_some());
+        assert_eq!(found(&[a.clone(), b.clone()]), own);
+        assert_eq!(found(&[b.clone(), a]), own, "the other window came in front");
+        assert_eq!(found(&[b]), None, "only the other window is left");
+        assert_eq!(found(&[window]), None, "a read without a window handle");
+    }
+    #[test]
+    fn the_arrow_of_a_drop_down_list_says_whose_it_is() {
+        let name = |class: &str, list: &str, id: &str| {
+            let mut e = UiaElement {
+                control_type: control::COMBO_BOX,
+                class_name: class.into(),
+                name: list.into(),
+                children: vec![UiaElement {
+                    control_type: control::BUTTON,
+                    name: "Open".into(),
+                    automation_id: id.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            name_list_arrow(&mut e);
+            e.children.remove(0).name
+        };
+        assert_eq!(name("ComboBox", "File name:", ""), "File name: list");
+        assert_eq!(name("WindowsForms10.COMBOBOX.app.0.1", "Size", ""), "Size: list");
+        assert_eq!(name("ComboBox", "", ""), "list");
+        assert_eq!(name("AppControlHost", "File name:", "DropDown"), "File name: list");
+        assert_eq!(name("ComboBox", "Size", "help"), "Open");
+        assert_eq!(name("search combobox", "Search", ""), "Open", "a web page's own button");
+    }
+    #[test]
     fn rects_map_into_the_frame() {
         // A 2560-wide region shown in a 1280-wide frame, offset by its origin.
         assert_eq!(
@@ -1113,6 +1225,50 @@ mod tests {
             !property::CACHED.contains(&30045) && !property::DIALOG.contains(&30045),
             "the value is never in the cache request"
         );
+    }
+    #[test]
+    fn the_table_says_whether_a_switch_is_on() {
+        let shown = |control_type, toggle, selected| {
+            let e = UiaElement {
+                control_type,
+                toggle,
+                selected,
+                ..Default::default()
+            };
+            to_ax(&e, &|_| None).value
+        };
+        for (toggle, says) in [(0, OFF), (1, ON), (2, MIXED)] {
+            for kind in [control::CHECK_BOX, control::BUTTON, control::MENU_ITEM] {
+                assert_eq!(shown(kind, Some(toggle), None).as_deref(), Some(says));
+            }
+        }
+        assert_eq!(shown(control::CHECK_BOX, Some(9), None), None, "not a state we know");
+        assert_eq!(shown(control::RADIO_BUTTON, None, Some(true)).as_deref(), Some(ON));
+        assert_eq!(shown(control::RADIO_BUTTON, None, Some(false)).as_deref(), Some(OFF));
+        assert_eq!(shown(control::TAB_ITEM, None, Some(true)).as_deref(), Some(ON));
+        for (kind, selected) in [
+            (control::TAB_ITEM, Some(false)),
+            (control::LIST_ITEM, Some(true)),
+            (control::BUTTON, None),
+        ] {
+            assert_eq!(shown(kind, None, selected), None, "{kind}");
+        }
+        assert!(
+            !(ON.to_string() + OFF + MIXED).contains(char::is_alphanumeric),
+            "no words"
+        );
+        let field = UiaElement {
+            control_type: control::COMBO_BOX,
+            value: Some("Blue".into()),
+            toggle: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(to_ax(&field, &|_| None).value.as_deref(), Some("Blue"));
+        let secret = UiaElement {
+            is_password: true,
+            ..field
+        };
+        assert_eq!(to_ax(&secret, &|_| None).value, None);
     }
     #[test]
     fn background_refuses_focus_stealing_actions() {

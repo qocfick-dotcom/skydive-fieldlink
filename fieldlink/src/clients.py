@@ -1,10 +1,11 @@
 """Only documented read/attach operations and Freefall navigation. No generic remote tool proxy."""
+from adapters import servers as adapter_servers
 import tomllib,asyncio,contextlib
 from common import *
 from mcp import ClientSession,StdioServerParameters
 from mcp.client.stdio import stdio_client
 def spec(name):
- cfg=tomllib.loads((Path.home()/'.codex/config.toml').read_text(encoding='utf-8-sig'))['mcp_servers'][name]
+ cfg=adapter_servers()[name]
  if not cfg.get('enabled',True):raise ValueError('mcp_disabled')
  env={k:v for k,v in os.environ.items() if k.upper() in 'USERPROFILE HOMEDRIVE HOMEPATH LOCALAPPDATA APPDATA USERNAME PATH SYSTEMROOT WINDIR TEMP TMP PROGRAMFILES PROGRAMDATA COMSPEC OS PATHEXT SYSTEMDRIVE USERDOMAIN PROGRAMFILES(X86) PROGRAMW6432 PROCESSOR_ARCHITECTURE'.split()}
  if name not in ('excel','freefall'):raise ValueError('material_readers_only')

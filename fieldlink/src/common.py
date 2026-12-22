@@ -3,6 +3,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 import re
 HOME=Path(os.environ['LOCALAPPDATA'])/'Freefall-FieldLink'
+R7=HOME  # Public R7 and R10 use the same user-scoped QQ binding.
 for k in ('QQ_TOKEN_URL','QQ_PORTAL_HOST','QQ_API_BASE'):os.environ.pop(k,None)
 logging.disable(logging.CRITICAL)
 def ms():return time.time_ns()//1000000

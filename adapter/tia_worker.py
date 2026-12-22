@@ -19,7 +19,7 @@ import win32gui as gui
 import win32process
 from takeover_guard import channel
 import tia_layout as L
-from tia_navigation import BLOCK, Jump
+from tia_navigation import BLOCK, Jump, TABLE_VIEW_SECONDS, BLOCK_READ_SECONDS, waiting_for_table_view
 from winread import verify, window_focus
 
 
@@ -132,6 +132,9 @@ class Navigator:
         self.sw=None
         self.rows=None
         self.brief=req.get("brief",False)
+        self.editor_only=req.get('editor_only') is True
+        self.confirmation=None
+        self.opened=None
         self.scope=req.get('scope')
         self.deadline=time.monotonic()+(35 if req['steps'] else 10)
 
@@ -168,8 +171,8 @@ class Navigator:
         send(begin=self.index)
         execute_mouse(child,xy,double)
 
-    def until(self,read,why):
-        until=min(self.deadline,time.monotonic()+6)
+    def until(self,read,why,*,end=None):
+        until=min(self.deadline,time.monotonic()+6 if end is None else end)
         while True:
             self.guard()
             try:
@@ -179,21 +182,81 @@ class Navigator:
                 # the editor swaps panes. Never run an input in this loop.
                 if exc.hresult!=-2147417846:raise
                 value=None
+            if end is not None and time.monotonic()>=until:
+                if why=='active block':raise TimeoutError('已请求打开程序块，未在时限内核实当前编辑器')
+                raise TimeoutError('设备和网络编辑器回读超时' if why=='network editor' else '博途项目视图切换超时，未点击变量表或网络节点')
             if value:return value
             if time.monotonic()>=until:raise TimeoutError('Unverified '+why)
             time.sleep(.035)
 
-    def active(self):
+    def wait_block(self,wanted):
+        # Only after the one double-click. Avoid a synchronous MSAA call on
+        # an unresponsive UI thread while TIA is building the document.
+        send(stage='block_readback')
+        def read():
+            response=ctypes.c_ssize_t()
+            if not ctypes.windll.user32.SendMessageTimeoutW(ctypes.c_void_p(self.h),wc.WM_NULL,
+                    0,0,2,110,ctypes.byref(response)):
+                return False
+            try:return self.active()==wanted
+            except ValueError as exc:
+                if str(exc) not in ('Control unavailable or busy','No accessible object',
+                        'WindowSwitcher: expected one match, found 0','.StatusBarView: expected one match, found 0'):raise
+                self.sw=None
+                return False
+        self.until(read,'active block',end=time.monotonic()+BLOCK_READ_SECONDS)
+
+    def selected_document(self):
         if self.sw is None or not gui.IsChild(self.h,self.sw[0]) or not gui.IsWindowVisible(self.sw[0]):
             self.sw=L.switcher(self.layout())
         s=self.sw[1].accSelection
         if not s or isinstance(s,int):return []
         item=s.QueryInterface(L.IA)
         path=(item.accName[0] or '').split('\\')
-        if (len(path)<4 or path[:2]!=[self.project,self.plc] or 'ProgramBlocks' not in path[2]
-                or not item.accState[0]&2):
+        return path if item.accState[0]&2 else []
+
+    def selected_path(self):
+        path=self.selected_document()
+        if len(path)<4 or path[:2]!=[self.project,self.plc]:
             return []
-        return path[3:]
+        return path[2:]
+
+    def active(self):
+        path=self.selected_path()
+        return path[1:] if path and 'ProgramBlocks' in path[0] else []
+
+    def active_table(self):
+        path=self.selected_path()
+        if not path:return []
+        # The V20 switcher uses a resource ID for the PLC tags folder even
+        # when the corresponding tree row is localized as 'PLC 变量'.
+        tag_folder='Siemens.Automation.DomainServices:Siemens.Automation.DomainModel.FolderData:$this.ControllerTagsFolder.DefaultInstanceName'
+        group=re.sub(r'[\W_]','',path[0]).casefold()
+        if not (path[0]==tag_folder or group in ('plc变量','plctags','plcvariablen','tagtables','plctagtables','plctagtable',
+                         'plcvariables','plctagtablefolder','plctaggroups','plctagsfolder')
+                or re.search(r'plc(?:tags|tagtables)(?:folder|group)?$',group)):return []
+        return [*path[1:-1],L.tag_name(path[-1])]
+
+    def network_active(self):
+        # V20 uses the same HWCN caption for the hardware and network tabs.
+        # Require the visible network page inside that editor, not a selected row.
+        if self.selected_document()!=[self.project,L.NETWORK_CAPTION]:return False
+        return L.network_page(self.layout()) is not None
+
+    def network(self):
+        if self.network_active():
+            return dict(method='already_active',verified_by='network_editor')
+        c,tree=L.grid(self.layout(),'tree')
+        rows=list(L.tree_rows(tree))
+        if not any(L.in_plc(p,self.project,self.plc) for _,p in rows):
+            raise ValueError('PLC not found in project tree')
+        idx=L.one((i for i,p in rows if p==(self.project,'设备和网络')),'project network node')
+        height=tree.accLocation(idx)[3]
+        point=cell(tree,idx,'IndentLevel=2;Text=设备和网络',round(2.5*height))
+        self.click(c,point,True)
+        self.sw=None
+        self.until(self.network_active,'network editor',end=time.monotonic()+TABLE_VIEW_SECONDS)
+        return dict(method='double_click',verified_by='network_editor')
 
     def inspect(self):
         self.guard(False)
@@ -221,7 +284,26 @@ class Navigator:
                 raise ValueError('Observation in transition') from exc
             self.guard(False)
             return result
-        return self._full(parts,result)
+        if not self.editor_only:return self._full(parts,result)
+        # TIA can be painting the new editor when MSAA first asks for the
+        # project tree. Only re-read, within this same inspection and lease.
+        limit=min(self.deadline,time.monotonic()+3.5)
+        for attempt in range(3):
+            try:
+                data=self.confirm_open(parts,result) or self._full(parts,dict(result))
+                if attempt:data['read_waits']=attempt
+                return data
+            except (ValueError,COMError) as exc:
+                transient=(exc.hresult==-2147417846 if isinstance(exc,COMError) else
+                           str(exc) in ('Control unavailable or busy','No accessible object'))
+                if not transient or attempt==2 or time.monotonic()>=limit:raise
+            time.sleep(.09*(attempt+1))
+            self.guard(False)
+            if win32api.GetLastInputInfo()!=self.input_at:raise ValueError('User input')
+            self.sw=None
+            parts=self.layout()
+            if view(parts)!=result['view'] or time.monotonic()>=limit:
+                raise ValueError('Editor changed or observation expired')
 
     def _content(self,parts,result):
         try:
@@ -242,6 +324,42 @@ class Navigator:
             # The editor tab can be visible while its content is still loading.
             result['content_pending']=True
 
+    def remember_open(self,c,o,path):
+        # Only hints for the next read. No coordinates or COM objects survive this call.
+        if not getattr(self,'scope',None) or not self.rows:return
+        numbers=[]
+        for depth in range(1,len(path)+1):
+            ids=[i for i,p in self.rows if p==path[:depth]]
+            if len(ids)!=1:return
+            numbers.append(ids[0])
+        self.opened=(self.ident,self.path,self.plc,c,o.accValue[0],tuple(path),tuple(numbers))
+
+    def confirm_open(self,parts,result):
+        # Same worker, next read only. Re-read each live row in the exact chain,
+        # then independently verify the complete active-document path.
+        hint=getattr(self,'confirmation',None)
+        if not hint or result['view']!='project':return
+        end,data=hint
+        ident,path,plc,grid,stamp,chain,indices=data
+        if (time.monotonic()>end or (self.ident,self.path,self.plc)!=(ident,path,plc)
+                or len(chain)!=len(indices) or len(chain)<4 or not L.in_plc(chain,self.project,plc)
+                or chain[2] not in ('程序块','Program blocks','Programmbausteine')):return
+        m=BLOCK.fullmatch(chain[-1])
+        if not m:return
+        expected=[*chain[3:-1],m[1]]
+        c,o=L.grid(parts,'tree')
+        if c!=grid or not stamp or o.accValue[0]!=stamp:return
+        for depth,(idx,label) in enumerate(zip(indices,chain),1):
+            if o.accValue[idx]!=f'IndentLevel={depth};Text={label}':return
+        self.sw=None
+        if self.active()!=expected or o.accValue[0]!=stamp:return
+        self.guard(False)
+        if time.monotonic()>end:return
+        if win32api.GetLastInputInfo()!=self.input_at:raise ValueError('User input')
+        if gui.GetForegroundWindow()!=self.h or gui.IsIconic(self.h):return
+        return dict(result,foreground=True,active=expected,active_table=[],network_active=False,
+                    block_paths=[list(chain[3:])],editor_only=True,checked_path=True)
+
     def _full(self,parts,result):
         send(stage='tree inspect')
         c,o=L.grid(parts,'tree')
@@ -249,17 +367,32 @@ class Navigator:
         filtered=[(i,p) for i,p in rows if L.in_plc(p,self.project,self.plc)]
         if not filtered:raise ValueError('PLC not found in project tree')
         send(stage='tabs inspect')
-        result.update(active=self.active(),tree_size=len(rows),
-                      visible=[p[-1] for i,p in filtered if not o.accState[i]&L.HIDDEN][:100])
-        if any(v[1].endswith('.SCLEditorControlViewFrame') for v in parts.values()):
+        # The switcher only exposes the symbolic path. Pair it with the actual
+        # numbered label from this project's PLC tree, including scrolled rows.
+        result['block_paths']=[list(p[3:]) for _,p in filtered if len(p)>=4
+                               and p[2] in ('程序块','Program blocks','Programmbausteine')
+                               and BLOCK.fullmatch(p[-1])]
+        result.update(active=self.active(),active_table=self.active_table(),network_active=self.network_active(),tree_size=len(rows))
+        if not self.editor_only:result['visible']=[p[-1] for i,p in filtered if not o.accState[i]&L.HIDDEN][:100]
+        else:result['editor_only']=True
+        if result['network_active']:
+            try:result['network_summary']=L.network_summary(parts,self.plc)
+            except (COMError,ValueError,OSError):
+                # Hidden, filtered or incomplete overview. Never infer the inventory.
+                result['network_summary']=None
+            if not self.network_active():raise ValueError('Network editor changed during observation')
+        if not self.editor_only and any(v[1].endswith('.SCLEditorControlViewFrame') for v in parts.values()):
             send(stage='SCL inspect')
             selected=L.selection(parts)
             if selected:result.update(line=selected[0],selected=selected[1][:3])
         self.guard(False)
+        # Window ownership may change while the tree and editor were being read.
+        result['foreground']=gui.GetForegroundWindow()==self.h and not gui.IsIconic(self.h)
         return result
 
-    def switch_view(self,portal):
+    def switch_view(self,portal,*,table_view=False):
         parts=self.layout()
+        view_end=None
         desired='portal' if portal else 'project'
         old=view(parts)
         if old=='unknown':raise ValueError('Wait for the editor to finish loading')
@@ -283,11 +416,13 @@ class Navigator:
                         or not control.IsEnabled or control.IsOffscreen):
                     raise ValueError('Project view is not available')
                 self.guard()
+                if table_view:
+                    view_end=time.monotonic()+TABLE_VIEW_SECONDS
                 send(begin=self.index)
                 invoke.Invoke()
             self.sw=None
             self.rows=None
-        self.until(lambda:view(self.layout())==desired,'view')
+        self.until(lambda:view(self.layout())==desired,'view',end=view_end)
         # Keep consecutive view switches outside WinForms' double-click interval.
         # The same pixel can be occupied by a different view while TIA finishes
         # disposing its previous control tree.
@@ -304,23 +439,147 @@ class Navigator:
             L.pane(current,'.ProjectNavigatorViewFrame')
         return dict(view=desired,changed=old!=desired)
 
-    def tree(self,target):
+    def tree(self,target,*,table=False):
         c,o=L.grid(self.layout(),'tree')
         self.rows=list(L.tree_rows(o))
-        idx,path=L.tree_target(self.rows,self.project,self.plc,target)
+        find=L.tag_target if table else L.tree_target
+        idx,path=find(self.rows,self.project,self.plc,target)
         return c,o,idx,path
+
+    def offline_view(self):
+        self.guard()
+        if not self.scope:raise ValueError('No offline navigation scope')
+        bound=json.loads(Path(self.scope).read_text('utf8'))
+        if (bound['state']!='Offline' or bound.get('monitor') or bound['pid']!=self.pid
+                or bound['plc']!=self.plc or Path(bound['path'])!=Path(self.path)
+                or time.time_ns()//1000000>=bound['until']):
+            raise ValueError('Offline navigation scope changed')
+
+    def visible_row(self,c,o,idx,path):
+        """Only move a unique, off-screen row in this verified offline project tree."""
+        rows=tuple(self.rows)
+        offscreen=0x10000
+        if not self.scope or o.accState[idx]&L.HIDDEN!=offscreen:
+            raise ValueError('Tree row is not visible')
+        valid=self.offline_view
+        def middle():
+            x,y,r,b=gui.GetWindowRect(c)
+            point=(x+(r-x)//3,(y+b)//2)
+            cell_id=o.accHitTest(*point)
+            if type(cell_id)!=int or cell_id not in positions:raise ValueError('Unverified project tree viewport')
+            return positions[cell_id],point
+        positions={item:i for i,(item,_) in enumerate(rows)}
+        shape=o.accValue[0]
+        wanted=positions[idx]
+        direction=0
+        limit=min(self.deadline,time.monotonic()+6)
+        for _ in range(20):
+            valid()
+            old,point=middle()
+            toward=1 if wanted>old else -1
+            if direction and direction!=toward:raise ValueError('Project tree moved past target')
+            direction=toward
+            child=gui.WindowFromPoint(point)
+            if (not child or not gui.IsChild(self.h,c) or not (child==c or gui.IsChild(c,child))
+                    or win32process.GetWindowThreadProcessId(child)[1]!=self.pid
+                    or not gui.IsWindowEnabled(child) or not gui.IsWindowVisible(child)
+                    or o.accState[idx]&L.HIDDEN!=offscreen or time.monotonic()>=limit
+                    or o.accValue[0]!=shape or o.accValue[idx]!=f'IndentLevel={len(path)};Text={path[-1]}'):
+                raise ValueError('Unverified project tree surface')
+            # The body owns the vertical scrollbar. Wheel events can depend on
+            # cursor/focus in a different pane even while the tree is visible.
+            if (not gui.GetWindowLong(child,wc.GWL_STYLE)&wc.WS_VSCROLL
+                    or (child!=c and gui.GetParent(child)!=c)
+                    or not gui.GetClassName(child).startswith('WindowsForms10.Window.')):
+                raise ValueError('Unverified project tree scroll control')
+            valid()
+            if gui.WindowFromPoint(point)!=child:raise ValueError('Project tree covered')
+            send(stage='tree viewport')
+            send(begin=self.index)
+            # One page at a time. Do not send another input without a measured
+            # advance of this same tree and a fresh check of the target.
+            action=wc.SB_PAGEUP if direction<0 else wc.SB_PAGEDOWN
+            gui.PostMessage(child,wc.WM_VSCROLL,action,0)
+            # A sleeping TIA grid can publish the new MSAA viewport late.
+            # Re-read the provider only. A pending scroll must never be repeated.
+            until=min(limit,time.monotonic()+2.4)
+            refresh=time.monotonic()+.32
+            while True:
+                time.sleep(.035)
+                valid()
+                if time.monotonic()>=refresh:
+                    found,grid=L.grid(self.layout(),'tree')
+                    if found!=c or grid.accValue[0]!=shape or grid.accValue[idx]!=f'IndentLevel={len(path)};Text={path[-1]}':
+                        raise ValueError('Project tree changed while scrolling')
+                    o=grid
+                    refresh=time.monotonic()+.45
+                new,pos=middle()
+                if pos!=point or (new-old)*direction<0:raise ValueError('Unexpected project tree movement')
+                if new!=old:break
+                if time.monotonic()>=until:raise ValueError('No verified project tree movement')
+            if o.accState[idx]&L.HIDDEN==offscreen:continue
+            valid()
+            found,grid=L.grid(self.layout(),'tree')
+            if (found!=c or tuple(L.tree_rows(grid))!=rows or grid.accState[idx]&L.HIDDEN
+                    or grid.accValue[idx]!=f'IndentLevel={len(path)};Text={path[-1]}'):
+                raise ValueError('Project tree target changed during scroll')
+            return grid
+        raise ValueError('Project tree viewport limit')
+
+    def expanded_ancestor(self,target):
+        # A fresh lookup may already have resolved later ancestors in the
+        # same plan. Only skip work for an unchanged, expanded node. Never
+        # derive an input or a coordinate from cached rows.
+        if not self.rows or not getattr(self,'tree_stamp',None):return False
+        matches=[(i,p) for i,p in self.rows if p[-1]==target and L.in_plc(p,self.project,self.plc)]
+        if len(matches)!=1:return False
+        idx,path=matches[0]
+        c,o=L.grid(self.layout(),'tree')
+        if (c,o.accValue[0])!=self.tree_stamp:return False
+        for depth in range(1,len(path)+1):
+            ids=[i for i,p in self.rows if p==path[:depth]]
+            if len(ids)!=1:return False
+            if o.accValue[ids[0]]!=f'IndentLevel={depth};Text={path[depth-1]}':return False
+        state=o.accState[idx]
+        return bool(state&512 and state&L.HIDDEN in (0,0x10000))
 
     def row(self,step):
         target=step.target
-        c,o,idx,path=self.tree(target)
+        if step.op=='expand' and self.expanded_ancestor(target):
+            return dict(expanded=target,changed=False,reused_row=True)
+        # Children of a newly expanded folder can appear after the expanded
+        # state flag. Poll the tree only, never repeat an input.
+        def lookup():
+            try:return self.tree(target,table=True) if step.op=='tag_table' else self.tree(target)
+            except ValueError as exc:
+                if self.index and str(exc)==target+': expected one match, found 0':return None
+                raise
+        try:c,o,idx,path=self.until(lookup,'tree row')
+        except TimeoutError as exc:
+            if step.op=='tag_table' and str(exc)=='Unverified tree row':
+                raise ValueError('Tag table absent before input') from exc
+            raise
         send(stage='row match')
-        expected=f'IndentLevel={len(path)};Text={target}'
+        self.tree_stamp=(c,o.accValue[0]) if step.op=='expand' else None
+        expected=f'IndentLevel={len(path)};Text={path[-1]}'
         state=o.accState[idx]
+        if state&L.HIDDEN==0x10000 and step.op in ('expand','open','tag_table'):
+            if step.op=='expand' and state&512 and o.accValue[idx]==expected:
+                return dict(expanded=target,changed=False)
+            o=self.visible_row(c,o,idx,path)
+            state=o.accState[idx]
         if state&L.HIDDEN:raise ValueError('Tree row is not visible')
+        if step.op=='tag_table':
+            if len(path)<4 or path[2] not in L.TAG_FOLDERS or L.tag_name(path[-1])!=target:
+                raise ValueError('Not a PLC tag table in the target PLC')
+            wanted=[*path[3:-1],target]
+            if self.active_table()==wanted:
+                return dict(table=target,editor=wanted,method='already_active',verified_by='active_table_path')
         if step.op=='open':
             if len(path)<4 or path[2] not in ('程序块','Program blocks','Programmbausteine'):
                 raise ValueError('Not a program block in the target PLC')
             name=BLOCK.fullmatch(target)[1]
+            self.remember_open(c,o,path)
             wanted=list(path[3:-1])+[name]
             if self.active()==wanted:
                 return dict(block=target,editor=wanted,method='already_active')
@@ -331,9 +590,12 @@ class Navigator:
         height=o.accLocation(idx)[3]
         offset=round((len(path)+.5 if step.op!='expand' else len(path)-.5)*height)
         point=cell(o,idx,expected,offset)
-        self.click(c,point,step.op=='open')
+        self.click(c,point,step.op in ('open','tag_table'))
+        if step.op=='tag_table':
+            self.until(lambda:self.active_table()==wanted,'active PLC tag table')
+            return dict(table=target,editor=wanted,method='double_click',verified_by='active_table_path')
         if step.op=='open':
-            self.until(lambda:self.active()==wanted,'active block')
+            self.wait_block(wanted)
             return dict(block=target,editor=wanted,method='double_click')
         self.rows=None
         flag=512 if step.op=='expand' else 2
@@ -350,6 +612,51 @@ class Navigator:
         if len(path)<4 or path[2] not in ('程序块','Program blocks','Programmbausteine'):
             raise ValueError('Not a program block in the target PLC')
         return list(path[3:-1])+[BLOCK.fullmatch(target)[1]]
+
+    def viewport(self,step):
+        """Move only the verified active SCL viewport. Never move the caret."""
+        self.offline_view()
+        wanted=self.block_path(step.target)
+        if step.position not in ('start','end'):raise ValueError('Invalid viewport')
+        def observe():
+            self.offline_view()
+            if self.active()!=wanted:raise ValueError('Active program changed')
+            c,host,area=L.scl_area(self.layout())
+            count=area.accChildCount
+            if not 0<count<=100000:raise ValueError('Unverified SCL row count')
+            index=1 if step.position=='start' else count
+            row=area.accChild[index].QueryInterface(L.IA)
+            if row.accName[0]!='SCLLine '+str(index-1):raise ValueError('Unverified SCL line')
+            _,y,_,height=row.accLocation(0)
+            _,top=gui.ClientToScreen(c,(0,0))
+            _,_,width,size=gui.GetClientRect(c)
+            point=gui.ClientToScreen(c,(width//2,size//2))
+            if (not gui.IsChild(self.h,c) or win32process.GetWindowThreadProcessId(c)[1]!=self.pid
+                    or not gui.IsWindowVisible(c) or not gui.IsWindowEnabled(c)
+                    or gui.WindowFromPoint(point)!=c or not gui.GetClassName(c).startswith('WindowsForms10.Window.')):
+                raise ValueError('Unverified SCL surface')
+            visible=not row.accState[0]&L.HIDDEN and height>0 and top<=y and y+height<=top+size
+            if not visible:
+                bars=[v for v in L.children(host) if v.accRole[0]==3 and v.accName[0]=='Vertical' and not v.accState[0]&L.HIDDEN]
+                if len(bars)!=1 or not gui.GetWindowLong(c,wc.GWL_STYLE)&wc.WS_VSCROLL:
+                    raise ValueError('No verified SCL vertical scrollbar')
+            return (c,count,index,point),visible
+        origin,visible=observe()
+        if not visible:
+            self.offline_view()
+            if gui.WindowFromPoint(origin[3])!=origin[0] or self.active()!=wanted:
+                raise ValueError('SCL control changed')
+            self.offline_view()
+            send(begin=self.index)
+            gui.PostMessage(origin[0],wc.WM_VSCROLL,wc.SB_BOTTOM if step.position=='end' else wc.SB_TOP,0)
+        def reached():
+            current,seen=observe()
+            if current!=origin:raise ValueError('SCL document changed')
+            return seen
+        self.until(reached,'SCL viewport')
+        self.offline_view()
+        return dict(block=step.target,editor=wanted,position=step.position,line=origin[2],
+                    changed=not visible,verified_by='active_scl_line_visible')
 
     def tab(self,step):
         wanted=self.block_path(step.target)
@@ -529,9 +836,12 @@ class Navigator:
             start=time.monotonic()
             send(stage=step.op)
             self.guard()
-            if step.op in ('portal','project'):result=self.switch_view(step.op=='portal')
-            elif step.op in ('open','expand','select'):result=self.row(step)
+            if step.op in ('portal','project'):
+                result=self.switch_view(step.op=='portal',table_view=waiting_for_table_view(steps,step.op,i))
+            elif step.op in ('open','expand','select','tag_table'):result=self.row(step)
+            elif step.op=='network':result=self.network()
             elif step.op=='tab':result=self.tab(step)
+            elif step.op=='viewport':result=self.viewport(step)
             elif step.op=='member':result=self.member(step)
             elif step.op=='monitor':result=self.monitor(step)
             else:result=self.follow(step)
@@ -542,7 +852,9 @@ class Navigator:
 
 if __name__=='__main__':
     L.init_accessibility()
+    next_check=None
     for line in sys.stdin:
+        previous,next_check=next_check,None
         nav=None
         try:
             req=json.loads(line)
@@ -550,7 +862,10 @@ if __name__=='__main__':
             send(stage='validate')
             nav=Navigator(req)
             try:
+                if not steps and nav.editor_only:nav.confirmation=previous
                 result=nav.run(steps)
+                if steps and steps[-1].op=='open' and nav.opened:
+                    next_check=(time.monotonic()+4,nav.opened)
             finally:
                 nav.event.Close()
             send(**result)

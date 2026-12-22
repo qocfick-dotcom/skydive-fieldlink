@@ -22,6 +22,15 @@ def project(raw):
 
 
 def main():
+    if sys.argv[1:] == ["--mcp-config"]:
+        print("[mcp_servers.skydive]")
+        print("command = " + json.dumps(sys.executable, ensure_ascii=False))
+        print("args = " + json.dumps(["-I", "-B", "-X", "utf8", str(ROOT / "src/skydive_mcp.py")], ensure_ascii=False))
+        print('enabled = true\nstartup_timeout_sec = 45\ntool_timeout_sec = 245')
+        print('env = { FREEFALL_DECIDER = "local" }')
+        return
+    if sys.argv[1:] not in ([], ["--local"]):
+        raise SystemExit("Usage: configure.py [--local | --mcp-config]")
     import win32crypt
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise SystemExit("Use an interactive Windows terminal.")
@@ -31,6 +40,13 @@ def main():
         raise SystemExit("Already bound. Stop reception before changing the local binding.")
     warnings.simplefilter("error", getpass.GetPassWarning)
     workspace = project(input("项目绝对路径 > ").strip().strip('"'))
+    if sys.argv[1:] == ["--local"]:
+        (HOME / "shared").mkdir(exist_ok=True)
+        if (HOME / "projects.json").exists():
+            raise SystemExit("Existing projects.json preserved. Check the local project list.")
+        save(HOME / "projects.json", [workspace])
+        print("已保存本机项目。未绑定 QQ。")
+        return
     app_id = input("机器人 AppID > ").strip()
     owner = getpass.getpass("本人在此机器人的 C2C 用户标识（非 QQ 号） > ").strip()
     secret = getpass.getpass("机器人 AppSecret > ").strip()

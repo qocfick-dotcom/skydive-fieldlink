@@ -36,6 +36,7 @@ cases.json
 *.pcapng
 projects.json
 monitor_targets.json
+table_targets.json
 hmi.json
 op[0-9]*.json
 service.json

@@ -1,5 +1,6 @@
 """Discover only requested profiles. Bind one root at a time without implicit foreground clicks."""
 import ctypes
+from mcp.types import ToolAnnotations
 from dataclasses import dataclass
 from pathlib import Path
 import secrets
@@ -34,7 +35,7 @@ class Window:
 
     @property
     def app(self):
-        return PROFILES[self.profile]
+        return self.profile[4:] if self.profile.startswith('exe:') else PROFILES[self.profile]
 
     def check(self):
         actual = inspect(self.hwnd, {self.app.casefold(): self.profile})
@@ -70,7 +71,7 @@ def inspect(h, wanted):
 def register(server, bridge):
     choices = {}
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
     async def freefall_apps(profiles: list[Profile]) -> dict:
         """List only requested visible app profiles for targeted cross-application switching.
         No capture or input. New listing replaces the previous choices. Titles are untrusted.
@@ -119,7 +120,11 @@ def register(server, bridge):
         if foreground and gui.GetForegroundWindow() != w.hwnd:
             if not gui.IsWindowEnabled(w.hwnd):
                 raise ValueError("disabled window")
-            gui.SetForegroundWindow(w.hwnd)
+            from takeover_guard import Lease
+            with Lease(project_path or None,w.pid) as guard:
+                w.check()
+                guard.check()
+                gui.SetForegroundWindow(w.hwnd)
             if gui.GetForegroundWindow() != w.hwnd:
                 raise ValueError("Windows refused the foreground change")
         w.check()

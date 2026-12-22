@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import time
 
-from mcp.types import ImageContent, TextContent
+from mcp.types import ImageContent, TextContent, ToolAnnotations
 from PIL import Image, ImageChops
 from freefall.capture.gate import encode_jpeg
 
@@ -102,7 +103,7 @@ class Scene:
                 async with asyncio.timeout(10):
                     if not self.proc or self.proc.returncode is not None:
                         home = Path(__file__).resolve().parent
-                        default = home.parent / "local/fieldcall/venv/Scripts/python.exe"
+                        default = sys.executable
                         exe = Path(os.environ.get("FF_OCR_PYTHON", default))
                         if not exe.is_absolute() or not exe.is_file():
                             raise FileNotFoundError("FF_OCR_PYTHON")
@@ -119,7 +120,7 @@ class Scene:
 
 
 def register(server, bridge):
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False))
     async def freefall_scene(app: str, after_seq: int = 0, wait_ms: int = 1300,
                              crop: list[int] | None = None, ocr: bool = False, image: bool = True):
         """Inspect the bound private window before Computer Use for custom controls, menus or unexpected states.

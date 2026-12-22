@@ -38,12 +38,16 @@ class Readback(IsolatedAsyncioTestCase):
             newer = SimpleNamespace(seq=2)
             session = SimpleNamespace(ring=SimpleNamespace(seq=1),
                                       call=AsyncMock(return_value=["type (ok)"]))
-            desktop = SimpleNamespace(app="fixture", mode="background", session=session,
+            desktop = SimpleNamespace(app="fixture", mode="background", session=session, binding=None,
                          check_binding=Mock(), current=AsyncMock(side_effect=[
                              (frame, before), (newer, fields("复位" if delivered else "")), TimeoutError()]))
+            bridge.desktop = desktop
             bridge.active = lambda: desktop
             bridge.ticket = ("ticket", "t1", hashlib.sha256(frame.jpeg).digest(), 1, None)
-            result = await bridge.execute("fixture", "ticket", 'type "复位"')
+            from unittest.mock import patch
+            bridge.focus_stamp = ("fixture", 1)
+            with patch("desktop_targets.keyboard_stamp", return_value=bridge.focus_stamp):
+                result = await bridge.execute("fixture", "ticket", 'type "复位"')
             self.assertEqual(result["verified"], delivered)
             self.assertEqual(result["outcome"], "acknowledged" if delivered else "unknown")
             self.assertIsNone(bridge.ticket)

@@ -1,5 +1,5 @@
 """Derive the scope from the new phone message, never from historical tool calls."""
-import re,json,os
+import re,json
 from pathlib import Path
 
 def request(text,root):
@@ -12,8 +12,10 @@ def request(text,root):
     if len(blocks)>1 or len(stations)>1 or any(k.startswith('DB') for k in blocks):return None
     code=next(iter(blocks),'')
     station=next(iter(stations),'')
-    targets=Path(os.environ['LOCALAPPDATA'])/'Freefall-FieldLink'/'monitor_targets.json'
-    for entry in (json.loads(targets.read_text('utf-8-sig')) if targets.is_file() else []):
+    from common import HOME
+    path=HOME/'monitor_targets.json'
+    if not path.is_file():return None
+    for entry in json.loads(path.read_text('utf-8-sig')):
         if entry['workspace']!=Path(root).name or (station and station!=entry['station']):continue
         if (code and entry['label'].endswith('['+code+']')) or (
             not code and station and any(a.lower() in t for a in entry['aliases'])):

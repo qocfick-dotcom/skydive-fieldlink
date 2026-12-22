@@ -51,10 +51,8 @@ fn owned_by(h: HWND, target: TargetBinding, start_time: StartTimeSource<'_>) -> 
         && probe::within_editor_scope(h, target.pid)
 }
 
-/// The target's control that takes keys: the thread's focus window; when
-/// that is null (the app is in the background, so Windows reports no
-/// focus), the caret's window, then the thread's active window, then the
-/// topmost window. Each candidate must belong to the target.
+/// Raw keys require a current focus handle in the scoped target thread.
+/// Missing focus never authorizes choosing an arbitrary edit control.
 fn focus_window(target: TargetBinding, start_time: StartTimeSource<'_>, typing: bool) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
@@ -75,10 +73,10 @@ fn focus_window(target: TargetBinding, start_time: StartTimeSource<'_>, typing: 
         } else {
             [0; 3]
         };
-        let mut h = probe::hwnd(winlist::first_window(&candidates, top.0 as isize));
-        if typing && candidates[..2] == [0, 0] {
-            if let Some(child) = probe::text_child(top, target)? { h = child; }
-        }
+        // Do not silently redirect keyboard input to the caret, active window or another edit.
+        if candidates[0] == 0 { return Err("focus_changed: no focused control".into()); }
+        let h = probe::hwnd(candidates[0]);
+
         if typing {
             use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_STYLE};
             let name = probe::class_name(h).to_ascii_lowercase();
@@ -106,6 +104,11 @@ fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static
     let mut start_time = probe::memo_start_time();
     let mut focus: Option<HWND> = None;
     for m in msgs {
+        if let Some(h) = focus
+            && matches!(m, Msg::Char {..} | Msg::Key {..})
+            && focus_window(target, &start_time, matches!(m, Msg::Char {..}))? != h {
+            return Err("focus_changed: delivery unknown".into());
+        }
         match m {
             Msg::Mouse { msg, x, y, wparam } => {
                 let screen = POINT {

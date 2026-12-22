@@ -1,4 +1,4 @@
-param([switch]$WithoutUIA)
+param([switch]$WithoutUIA, [switch]$Standalone)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -12,7 +12,8 @@ try {
         uv pip install --python $python -r $Requirements
         if ($LASTEXITCODE) { throw "Cannot install $Requirements." }
     }
-    Install-FreefallEnvironment '.venv' '3.13' 'requirements.txt'
+    $requirements = if ($Standalone) { 'requirements.txt' } else { 'fieldlink/requirements.txt' }
+    Install-FreefallEnvironment '.venv' '3.13' $requirements
     if (-not $WithoutUIA) {
         Install-FreefallEnvironment '.venv-uia' '3.14' 'requirements-uia.txt'
         & .\.venv-uia\Scripts\python.exe -I -B -c 'from windows_mcp import uia; print(uia.CacheRequest)'
@@ -22,6 +23,11 @@ try {
     if ($LASTEXITCODE) { throw 'Offline MCP test failed.' }
     if (-not (Test-Path -LiteralPath 'adapter/freefall-enhanced.exe')) {
         Write-Warning 'Native client missing. Build with scripts/build.ps1 before using window capture.'
+    }
+    if (-not $Standalone) {
+        & .\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\configure.py --mcp-config
+        if ($LASTEXITCODE) { throw 'Cannot generate Skydive MCP configuration.' }
+        return
     }
     $path = $root.Replace('\','/')
     Write-Output @"

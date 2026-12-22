@@ -1,34 +1,92 @@
-# Skydive FieldLink R7 0.4.2 · 手机接入
+# Skydive FieldLink R10 · 把 QQ 和 Codex 接到同一个工程
 
-电脑负责运行 Codex 和工程工具，QQ 用于本人私聊。手机上可以问问题、选项目对话、传资料和看结果。公开版保留工作站端的人工接管和逐项确认，默认使用 Codex 的 `workspace-write` 模式。手机发来的语音和附件走独立只读会话。
+先让本机 Codex 看到统一入口，再选择是否绑定 QQ。工程软件、项目、账号和模型均由工作站提供。以下命令在仓库或解压目录根部运行。
 
-## 连接前
+## 1　安装统一入口
 
-1. 使用普通 Windows x64 账号，解压 [Windows 发布包](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v0.4.2) 到独立目录。先按[安装指南](../docs/setup.md)完成 Freefall MCP 配置，确认 `freefall_status` 返回 `0.4.2`。源码包需先构建原生程序。
-2. 安装并登录提供 `codex.exe` 和 App Server 的 Codex 客户端。把可执行文件加入 PATH 或设置 `CODEX_APP_RUNTIME_CLI_PATH`。在当前用户的 `.codex/config.toml` 中使用 `[mcp_servers.freefall]`。工程 MCP 和软件许可需单独准备。
-3. 准备支持 C2C 私聊和媒体的 QQ 机器人、AppID、AppSecret 和本人在该应用下的 C2C 用户标识。标识必须来自可信的机器人管理流程，不使用昵称或 QQ 数字账号。停掉同一机器人的其他接收器。
-4. 准备一个不含客户信息的测试项目，放在仓库外。下列命令都从发布包根目录运行。
+1. 在普通 Windows x64 用户下解压 [R10 Windows x64 包](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v10.0.0)。发布页提供 SHA-256，原生程序未签名。GitHub 自动生成的源码包需按[独立安装指南](../docs/setup.md)先执行 `.\scripts\build.ps1`。
+2. 安装 [uv](https://docs.astral.sh/uv/)，安装并以 ChatGPT 账号登录支持 App Server 的 Codex。确认 `codex.exe` 在 PATH 中或用 `CODEX_APP_RUNTIME_CLI_PATH` 指定其绝对路径。工程 MCP 和应用授权按需另装。
+3. 在 PowerShell 运行以下命令。默认建立 Python 3.13 与 UIA 所用的 3.14 环境，自动做离线检查，打印适配当前安装位置的 TOML。
 
 ```powershell
-uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements.txt
-.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\configure.py
-.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\src\panel.py
+.\scripts\setup.ps1
 ```
 
-配置程序仅在本机交互输入，已有绑定不会被覆盖。首次运行创建项目清单和私有共享目录。面板中先核对完整工程路径，点击「开启接收」，连接成功后由本人点击「授权本班」。接收上限为 8 小时或 240 个任务。一次只跑一个任务，忙碌时不排队。
+将打印的 `[mcp_servers.skydive]` 配置加入当前用户的 `.codex/config.toml`。如已有同名节就更新原节。停用旧的 `freefall`、`freefall_lab`、`skydive_fieldlink` 独立入口，保留所需的工程 MCP。重载后先调用 `fieldlink_status`，应显示 `version=10.0.0`。尚未启动中枢时返回离线符合预期。`skydive_catalog` 可查看按需能力。内置 Freefall 的版本单独显示为 `9.0.0`。
 
-## 建议第一次这样试
+已安装依赖时可以重新打印配置，无需覆盖本机的 Codex 设置。
 
-| 发送给机器人 | 验证点 |
-| --- | --- |
-| `后台状态` | 所选项目、授权、活动任务和剩余额度 |
-| `确认测试` | 用当次短码确认或拒绝，仅演练，不调用工程工具 |
-| `对话列表`，再发 `进入对话 1` | 在当前项目中选择已完成的对话。也可发 `新对话` |
-| `概括这个项目的 README，列出测试命令，不改文件` | 电脑显示过程，手机收到摘要。用 `详情` 和 `继续显示` 查看更多 |
-| 发送一张虚构测试图，再发 `分析附件 图中有几个工位` | 只读会话处理最近的附件 |
-| `进度`、`停止`、`停止接收` | 查询、中断当前任务、结束接收。中断不撤销已完成的操作 |
+```powershell
+.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\configure.py --mcp-config
+```
 
-收到专项确认时核对任务、操作、目标与参数，按消息中的格式回复「确认 短码」或「拒绝 短码」。90 秒有效，只对应这一项。语音、转发材料和旧的短码都不能批准请求。其他系统或工程平台弹窗仍须本人处理。
+## 2　选一个测试项目
+
+准备一个独立、无敏感内容的现有项目目录，位于安装目录之外。首次配置选择下列一种方式。已有公开版的项目清单和 QQ 绑定可继续使用，先停止旧接收器并核对项目。
+
+**仅本机 Codex。** 交互输入项目路径，之后仍可用下一种方式补绑 QQ。
+
+```powershell
+.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\configure.py --local
+```
+
+**手机 QQ 与 Codex。** 先准备支持 C2C 私聊与媒体的机器人、AppID、AppSecret 和本人在该应用下的 C2C 用户标识。标识由可信的机器人管理流程取得，不使用昵称和 QQ 数字账号。只在本机交互输入。存在项目清单时保留原清单。
+
+```powershell
+.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\configure.py
+```
+
+## 3　启动与验证
+
+```powershell
+.\.venv\Scripts\python.exe -I -B -X utf8 fieldlink\src\panel.py --start
+```
+
+核对面板所选项目，点一次「授权本班」。多项目工作站可省去 `--start`，选定项目后再启动。关闭面板时可以保留中枢和本班授权。离开工作站前明确停止接收，确认后台已经停止。只关窗口可能保留接收能力。
+
+| 想确认什么 | 实际操作 |
+|---|---|
+| 电脑与手机是否共用服务 | Codex 调用 `fieldlink_status` 查看中枢和 QQ 的独立状态。授权后用 `fieldlink_context` 取当前 `service_id`，手机发「状态」核对项目 |
+| 能否依据实际窗口选分支 | 先手动打开字符映射表和记事本。发「只读，先看高级查看是否勾选。没勾选就核对记事本编辑区，否则看当前字体。不要点击，附总用时」 |
+| 索引是否能用 | 配好下方映射后，指定工程里实际存在的多个程序，要求核对编号、路径与直接调用关系，只查离线索引 |
+| 手机能否接续工作 | 发「对话列表」，按结果选择「进入对话 1」或「新对话」。再让它概括测试项目的 README |
+| 语音或照片能否追问 | 发送获准使用的测试照片，收到回执后询问「看刚发的照片，指示灯亮了吗？」 |
+
+## 4　按需要接入现场软件
+
+### 博途与 SuperPLC
+
+在同一 Codex 配置里启用 [SuperPLC 3.1.1](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp/tree/v3.1.1)。把 `table_targets.json` 放到 `%LOCALAPPDATA%\Freefall-FieldLink`。以下示例工作目录名为 `Demo`，包含 `Demo.ap20` 与同级的 `Vci\PLC_TEST\程序块`、`Vci\PLC_TEST\PLC 变量`，请换成本机真实映射。
+
+```json
+[
+  {
+    "workspace": "Demo",
+    "station": "OP10",
+    "plc": "PLC_TEST",
+    "project": "Demo.ap20",
+    "folder": "PLC 变量",
+    "cpu_label": "PLC_TEST",
+    "tables": {}
+  }
+]
+```
+
+`workspace` 是所选项目目录名。`project` 相对于这个目录，`plc` 对应 VCI 子目录。首次先核对只读索引，再按需确认已打开工程的进程、项目和 PLC。查询不授权上线、下载、修改运行值或启停。
+
+**受保护的 SCL 写回还依赖现场工程规范。** `project/vci*.yaml` 需有唯一匹配的 `plc_name`、`workspace_name`、`workspace_dir`、`local_path`。`project/project.yaml` 的 `platform.root` 指向包含该项目的可信平台根目录，平台需要提供 `tools/verify_vci_ready.py` 增量校验器。路径、输入参数和扫描范围回执见 [field_change.py](src/field_change.py)。发布包不内置现场校验器，缺少它时不能走这条自动写回路径。请保留校验并先用离线副本验收。
+
+### 多厂商 MCP 与窗口操作
+
+Codex 可以同时加载独立的工程、HMI、机器人、视觉与日志 MCP。QQ 侧普通开发会话以 [policy.py](src/policy.py) 和当前用户配置决定工具范围。专用接口能查询时先取工程数据，界面观察使用 `skydive_catalog` 查询签名，再由对应入口执行。跨应用步骤以 [windows.json](windows.json) 的应用、控件与动作范围为准。更换目标、人工接管或回读不确定时先停下核实。
+
+### 本地 OCR 与可选外部视觉
+
+```powershell
+uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements-vision.txt
+```
+
+在授权的中枢里，用 `freefall_find` 所得窗口令牌和局部像素区域调用 `skydive_see`。OCR 只作文字观察。独立视觉服务需另装受信任且兼容的 Lab 组件，用 `SKYDIVE_VISUAL_ROUTER` 指向其 `router.py` 的本机绝对路径。配置前核对代码来源，启用外部服务前先取得共享同意和系统授权。未安装时仍可进行本机操作和本地 OCR。
 
 ## 语音和资料
 
@@ -55,6 +113,7 @@ uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements.txt
 | `projects.json` | 可信本地项目绝对路径组成的 JSON 数组。不要选择整个磁盘、安装目录或用户资料目录 |
 | `qq.bound` | 当前 Windows 用户加密的机器人绑定，切勿提交或分享 |
 | `shared/` | 获准分析和外发的资料 |
+| `table_targets.json` | 站名、工程和离线索引的本机映射，示例见上文 |
 | `monitor_targets.json` | 可选的本地程序块映射。字段见 [monitor_plan.py](src/monitor_plan.py)，实际操作仍需核实在线状态 |
 | `hmi.json` | 可选的本机只读服务清单 |
 | `service.json`、`task-*.json`、`thread-*.json` | 运行状态、任务与回执、对话索引。请按现场规定管理和清理 |
@@ -65,6 +124,8 @@ uv pip install --python .\.venv\Scripts\python.exe -r fieldlink\requirements.txt
 
 ```powershell
 .\.venv\Scripts\python.exe -I -B -X utf8 -m unittest discover -s fieldlink/tests -v
+.\.venv\Scripts\python.exe -I -B -X utf8 -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -I -B -X utf8 scripts\smoke.py
 ```
 
 工程软件操作和实际手机收件需要在获准环境中单独验收。请阅读[隐私与操作边界](../SECURITY.md)。
