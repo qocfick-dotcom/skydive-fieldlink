@@ -1,107 +1,109 @@
-# Skydive FieldLink R10 · 一句话，联调一条产线
+# Skydive FieldLink R10
 
-[![Windows 离线回归](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml)
-[![R10](https://img.shields.io/badge/R10-10.0.0-087f72)](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v10.0.0)
-[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Skydive FieldLink R10 技术路线与现场价值。QQ 和 Codex 共用常驻工程上下文，AI 调用工程 MCP 与 Freefall，根据回读结果继续查证。](docs/r10-architecture.png)](https://raw.githubusercontent.com/qocfick-dotcom/skydive-fieldlink/main/docs/r10-architecture.png)
 
-**站在设备旁，把你看见的现象发给工程电脑。AI 顺着这件产品的信号，查程序、看画面、追记录，把判断依据带回手机。**
+<p align="center">
+  <strong><a href="https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v10.0.0">下载 R10</a></strong>
+  · <a href="fieldlink/README.md">首次配置</a>
+  · <a href="docs/validation.md">实测记录</a>
+  · <a href="SECURITY.md">授权与隐私</a>
+</p>
 
-> 相机明明判了 OK，为什么这件料还是被剔除了？帮我查这一件。
+**现场人员用 QQ 发来一句话、一张照片或一段语音，工程师在 Codex 里接着查。** 两个入口共用 Windows 工程站上的 Skydive 常驻服务，交接时能沿用同一份工程索引和已核实的结果。
 
-这句话里最难的三个字是 **“这一件”**。此刻相机显示的 OK 可能已经属于下一件。要找出原因，得把相机的触发号、PLC 当时的步序、HMI 的报警和上位机的工件记录对齐。
+AI 优先从工程 MCP 读取数据。遇到只有软件界面才能完成的步骤，Freefall R9 负责定位窗口、操作控件和回读结果。每一步拿到的证据，决定下一步查什么。
 
-Skydive FieldLink 把这些工程工具接到同一个任务里。现场可以用 QQ 发文字、语音或照片，工程师也可以直接在 Codex 里提问。两个入口共用一台 Windows 工作站上的常驻服务、工程索引和已核实的结果。AI 能根据刚刚读到的值选择下一步，遇到专用 MCP 覆盖不到的界面，再调用 Freefall 做窗口定位、操作和回读。
+## 一件产品，四套软件
 
-**[下载 R10 · Windows x64](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v10.0.0)**　·　[首次配置](fieldlink/README.md)　·　[实测与计时](docs/validation.md)　·　[授权和隐私](SECURITY.md)
+> 相机明明判了 OK，为什么这件料还是被剔除了？
 
-## 真实工作站上，一句话能走多远
+关键在于找准**同一件产品**。操作员走到屏幕前时，画面上的 OK 可能已经属于下一件。
 
-![R10 实测，QQ 核查三个程序 4.15 秒，跨软件条件任务 8.06 秒，四窗口五步回验全部通过](docs/r10-results.svg)
+1. **视觉系统**　按工件号和触发时间找到原图，确认判定结果何时有效。
+2. **PLC**　对照步序、握手信号和判定窗口，检查控制器收到 OK 的时刻。
+3. **HMI**　核对当时的报警、通信状态和画面刷新时间。
+4. **上位机**　沿工件队列追到剔除记录，确认这条命令对应哪一件产品。
 
-| 发给工作站的任务 | 返回前做了什么 | 实测用时 |
+如果 OK 到得太晚，就查握手时序。如果按时到达，就追查还有哪些程序写了剔除位。缺少关键记录时，先列出证据缺口和下一次要采集的信号。
+
+*这是按项目组合的联调示例，需要相应接口、权限和历史记录。以下实测分别验证工程查询、跨软件判断和连续操作。*
+
+## R10 实机表现
+
+| 实测任务 | 工作站核实了什么 | 用时 |
 |---|---|---:|
-| 查三个程序的真实块号、相对路径和直接调用关系 | 复用同一份 215 个对象的离线索引，返回三块编号与路径，按证据说明是否查到直接调用 | **4.15 秒** |
-| 先看一个开关的实际状态，再决定查哪个程序 | 读字符映射表，按未勾选分支检查记事本编辑区和 Windows 版本窗口，再返回对应工位程序路径 | **8.06 秒** |
-| 在四个窗口之间完成五步操作 | 核对编辑区、读开关、在临时窗口输入中文、检查另一窗口、回到原目标逐字回读 | **0.811 秒** |
+| QQ 查询三个程序 | 从同一份离线索引核对块号、路径和直接调用关系 | **4.15 秒** |
+| QQ 跨软件条件查询 | 确认「高级查看」未勾选后，检查另外两个窗口，再查对应的程序路径 | **8.06 秒** |
+| 四个窗口连续操作 | 在临时窗口输入中文，切换窗口后回来逐字核对，**5 步全部通过** | **0.811 秒** |
 
-前两条从 R10 收到 QQ 消息计到腾讯接口回执，含模型思考与回传。第三条仅计已定位目标后的执行与核验。每条均为单次实测。用 Windows 测试窗口验证分支与输入，可以避免在生产界面试点按钮。
+两条 QQ 任务从机器人收件计到平台回执，包含模型判断与结果回传。四窗口任务只计目标定位后的执行与核验。以上均为单次实测。
 
-**工程修改也量到了最后一步。** 上一轮 FieldLink 9.2.1 与 [SuperPLC 3.1.1](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp) 在真实博途 V20 离线工程上给三个程序各改一行注释，批量写回、编译、保存，三块全部回比通过。QQ 整单从同组旧版本的 **77.37 秒降到 39.07 秒**。另三个初始化程序用时 **20.77 秒**。六块均已恢复，未下载。[查看写回分段与版本差异](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp/blob/v3.1.1/docs/FIELDLINK.md)
+[查看同题对照、模型等待与内存变化 →](docs/validation.md)
 
-## 如果下一件已经到了，怎么追上一件
+<details>
+<summary><strong>上轮博途写回实测 · R9.2.1</strong>　三个程序从修改到回比，QQ 整单 39.07 秒</summary>
 
-下面是一条可按现场接口组合的排查路径。需要相应厂商的 MCP、工程权限和历史记录。上面的实测没有覆盖整条视觉产线。
+这组数据来自上一轮 **FieldLink 9.2.1 与 SuperPLC 3.1.1**。在 TIA Portal V20 离线工程中，三个程序各改一行注释，一次写回、编译、保存，三块回比全部通过。同组旧版本用时 77.37 秒，主要差异出在博途同步阶段。
 
-| 要核对的问题 | 去哪里找证据 | 这一步能排除什么误判 |
-| --- | --- | --- |
-| 这一件到底判了什么？ | 视觉任务号、原图、触发时间、判定和结果有效信号 | 把下一件的画面当成上一件的结果 |
-| PLC 在判定窗口内收到了什么？ | 输入变化记录、握手位、步序和剔除条件 | 相机给出 OK 就等于 PLC 已采纳 OK |
-| 操作员当时看到了什么？ | HMI 报警时间、标签绑定、画面刷新与通信质量 | 用当前画面推断故障发生时的状态 |
-| 剔除命令对应哪一件？ | 上位机条码、配方、工件队列和剔除记录 | 把工件跟踪错位当作视觉误判 |
+另三个初始化程序用时 20.77 秒。测试后已恢复并核对六块原文，全程未下载。R10 本轮未重做写回测试。
 
-如果同一件产品的 OK 在 PLC 判定窗口关闭之后才到，下一步就查握手时序。若结果按时到达，转查剔除位还有哪些写入者。缺少触发号或采样区间有空档时，先给出缺口和下一次需要采集的信号。仅凭当前屏幕上的 OK 无法还原上一拍。
+[查看两组任务的分段计时与恢复记录](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp/blob/v3.1.1/docs/FIELDLINK.md)
 
-## 一台工程电脑，可以组合哪些 MCP
+</details>
 
-| 工程环节 | 可接入的工具 | 可以交给 AI 的工作 |
-|---|---|---|
-| 西门子 PLC 与博途 | [SuperPLC](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp) + Freefall | 批读源码和引用、定位写入者、切到编辑器核对实际块、按范围写回并检查编译与回比 |
-| 汇川控制系统 | InoPLC | 用已开放的工程接口核对程序、变量、工位状态和诊断结果 |
-| 触摸屏与报警 | [SuperEBPro](https://github.com/qocfick-dotcom/weintek-easybuilder-mcp)、博途 HMI、项目 Web HMI | 对照报警文字、地址与 PLC 条件，核查画面并回传有时间标记的截图 |
-| 机器视觉、机器人 | 厂商或自建 MCP、Windows 界面和本地 OCR | 按触发号核对图像与判定、配方和握手，复查调整前后的样本 |
-| 上位机与电气图纸 | Codex、日志接口、[QElectroTech MCP](https://github.com/qocfick-dotcom/qelectrotech-mcp) | 把工件号、程序记录和图纸端子对应起来，追查信号在哪里丢失 |
+## 按现场需要组合 MCP
 
-**按工程自由组合。** 专用 MCP 可以独立安装在同一个 Codex 客户端。R10 的手机工程策略已识别 SuperPLC、InoPLC 和 SuperEBPro。新增厂商接口要配置工具范围、目标核对和回读方法。Codex 能看见某个工具，并不意味着 QQ 自动取得它的权限。当前公开的实测覆盖博途离线工程、Windows 多窗口与本地 OCR，其他组合按项目验收。
+把各厂商的工具接入同一个 Codex 客户端，让它们围绕同一台设备、同一个工件或同一个信号协作。
 
-## 为什么第二句话还能接着查
+| 工程工具 | 联合调试场景 |
+|---|---|
+| [SuperPLC](https://github.com/qocfick-dotcom/siemens-tia-portal-mcp) 与 Freefall | 在博途中追查变量写入者，定位实际程序块，按授权写回并检查编译和回比结果 |
+| InoPLC | 对照汇川 PLC 的程序、变量和工位状态，追踪未满足的运行条件 |
+| [SuperEBPro](https://github.com/qocfick-dotcom/weintek-easybuilder-mcp)、博途 HMI、项目 Web HMI | 对照报警文字、标签地址和 PLC 条件，核对画面并回传带采集时间的截图 |
+| 视觉、机器人厂商或自建 MCP | 按触发号关联图像、配方和握手信号，用同一批样本复查调整效果 |
+| 上位机日志接口与 [QElectroTech MCP](https://github.com/qocfick-dotcom/qelectrotech-mcp) | 把工件记录、程序信号和图纸端子对应起来，定位信号丢失的环节 |
 
-```mermaid
-flowchart TD
-    Q["手机 QQ · 文字 / 语音 / 照片"] --> H["Skydive 常驻现场服务"]
-    C["Codex · 统一 MCP 入口"] --> H
-    H --> P["核对项目、工位、授权与上次证据"]
-    P --> A["AI 选择下一步"]
-    A --> T["工程 MCP · 查工程与运行数据"]
-    A --> W["Freefall · 看窗口、操作、回读"]
-    T --> V{"结果是否足以回答？"}
-    W --> V
-    V -->|仍需查证且允许继续| A
-    V -->|已核实| R["返回结论、依据和整单用时"]
-    V -->|接管、越界或操作结果不明| S["停止输入，标明已完成部分"]
-```
+R10 的 QQ 工程策略已识别 SuperPLC、InoPLC 和 SuperEBPro。新增工具需按现场配置调用范围、目标核对和回读方式。Codex 中已安装的工具仍需单独核对 QQ 侧权限。
 
-- **共用上下文。** 关闭面板可保留中枢。手机和电脑接着同一项目工作，换工程时重新核实目标。历史快照保留采样时间。
-- **按需读取。** 从索引定位对象，按调用关系展开源码、引用和依赖。用一次批读替代逐块往返。程序监控要核实在线状态与监视开关，打开编辑器只证明页面已打开。
-- **按结果验收。** 文字投递、图片投递、界面核验、工程保存和控制器下载分别记录。人工接管后停止输入，未知结果先查原任务。
-- **保留专用工具。** R10 在 Codex 里注册 20 个工具，通过 `skydive_catalog` 按需查看 49 项桌面和 8 项视觉相关能力。外部视觉组件需另配并获准共享。本地 OCR 可独立使用。
+<details>
+<summary><strong>技术细节</strong>　两个入口如何共享工程上下文</summary>
 
-## 先用一条离线记录体验
+- **同一现场服务**　关闭面板可保留中枢。换工程时重新核实目标，历史快照保留采样时间。
+- **按依赖批读**　先从索引定位对象，再沿调用关系读取源码和引用，减少逐块往返。
+- **按结果验收**　打开编辑器后，还要回读在线状态和监视开关，才能报告程序监视已开启。人工接管或结果不明时停止输入，先核对原任务。
+- **按需加载能力**　Codex 只需注册一个入口、20 个工具。通过 `skydive_catalog` 查看 49 项桌面和 8 项视觉相关能力。本地 OCR 可单独使用，外部视觉服务需另配并获准共享。
 
-> “刚刚光电亮了一下，程序收到信号了吗？”
+</details>
 
-用随仓库提供的虚构记录就能试。需要 Python 3.11 或以上版本，离线运行，无需连接控制器。
+## 不接设备，先试一次
+
+> 刚才光电传感器亮了一下，程序收到信号了吗？
+
+用 Python 3.11 或更高版本，在仓库根目录分析随附的虚构采样记录。
 
 ```powershell
 python -X utf8 skills/plc-commissioning/scripts/io_edges.py examples/events.jsonl --point I10.2 --active 1
 ```
 
-样例中有一次 **200 毫秒**的有效脉冲，另有一段采样缺口。看到脉冲能说明记录中出现过该信号。要判断顺控有没有接受它，还需核对当时的步序、联锁和扫描时序。缺口内的状态保持未知。
+你会看到一个 **200 毫秒**的有效脉冲和一段采样缺口。要判断顺控程序有没有采纳这个信号，还需核对当时的步序、联锁和扫描时序。缺口内的状态保持未知。
 
-## 从哪里开始
+## 安装与使用
 
-| 我现在想做什么 | 从这里开始 |
-|---|---|
-| 让 Codex 和手机共用 R10，先做只读测试 | [工作站安装与首次配置](fieldlink/README.md) |
-| 单独运行 Freefall，了解桌面接管与窗口验证 | [独立安装](docs/setup.md) · [接管保护](docs/takeover.md) |
-| 开通现场通话、相机预览或工位诊断页 | [FieldCall](docs/fieldcall.md) · [连接 Codex](docs/fieldcall-codex.md) · [工位诊断](docs/station.md) |
-| 查看实测条件、内存变化和限制 | [测试记录](docs/validation.md) · [可选视觉协作](docs/skydive.md) |
+Windows x64 发布包包含本机组件。现场工程、厂商软件授权、语音模型和外部视觉服务需自行准备。
 
-## 适用范围与方向
+- **现场与电脑协作**　[首次配置和只读测试](fieldlink/README.md) · [现场通话与相机预览](docs/fieldcall.md) · [通话接入 Codex](docs/fieldcall-codex.md)
+- **Windows 工程站**　[独立安装 Freefall](docs/setup.md) · [人工接管](docs/takeover.md) · [工位诊断](docs/station.md) · [可选视觉协作](docs/skydive.md)
+- **测试与反馈**　[测试记录](docs/validation.md) · [提交脱敏后的复现步骤](https://github.com/qocfick-dotcom/skydive-fieldlink/issues/new/choose)
 
-适合设备调试、联机排障、远程技术支持和工程交接。目标是让现场人员留在设备旁，把查证、调整、复测串成同一段对话。下一步优先把工件号、时间戳与触发记录带进更多视觉、机器人和上位机接口，让每一次判断都能追溯到当时的数据。
+> [!IMPORTANT]
+> 语音用于只读查询。工程修改、同步、下载和实时写值分别核对授权。停止软件任务不能代替设备急停。分享截图或日志前，请先移除账号、凭据、工程路径和设备地址。[查看操作边界与隐私说明](SECURITY.md)
 
-语音用于只读查询。工程修改、工程同步、设备下载与实时写值各有独立范围。软件任务停止不能代替设备急停。发布包不含客户工程、地址清单、账号密钥、厂商软件授权、语音模型或外部视觉服务。欢迎提交[脱敏后的复现步骤](https://github.com/qocfick-dotcom/skydive-fieldlink/issues/new/choose)。
+---
 
-原仓库名为 Freefall Industrial。本项目基于 [Freefall](https://github.com/walidboulanouar/freefall) 独立开发，保留上游 MIT 许可和贡献者署名。[上游与修改记录](docs/upstream.md)
+**English** · Skydive FieldLink R10 connects QQ and Codex to one Windows commissioning service. Combine engineering MCP servers, desktop controls and local OCR to trace a workpiece across PLC logic, HMI alarms, vision results and production logs.
 
-**English** · Skydive FieldLink R10 connects QQ and Codex to one resident Windows commissioning service. Combine engineering MCP servers with verified desktop actions and local OCR to trace a part across PLC logic, HMI alarms, vision results and supervisory logs. [Benchmarks and scope](docs/validation.md) · [Getting started](fieldlink/README.md)
+原仓库名为 Freefall Industrial。项目基于 [Freefall](https://github.com/walidboulanouar/freefall) 独立开发，保留上游 MIT 许可和贡献者署名。[上游与修改记录](docs/upstream.md)
+
+[![Windows 离线回归](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml/badge.svg)](https://github.com/qocfick-dotcom/skydive-fieldlink/actions/workflows/offline.yml)
+[![R10](https://img.shields.io/badge/R10-10.0.0-087f72)](https://github.com/qocfick-dotcom/skydive-fieldlink/releases/tag/v10.0.0)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
